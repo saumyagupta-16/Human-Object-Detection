@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Image as ImageIcon, Filter, RefreshCw, Calendar, Eye, Trash2, CheckSquare, Square } from 'lucide-react'
 
-function SavedShots({ user }) {
+function SavedShots({ user, active }) {
   const [logs, setLogs] = useState([])
   const [filterType, setFilterType] = useState('all') // all, human, shape
   const [loading, setLoading] = useState(false)
@@ -14,6 +14,12 @@ function SavedShots({ user }) {
   useEffect(() => {
     fetchLogs()
   }, [])
+
+  useEffect(() => {
+    if (active) {
+      fetchLogs()
+    }
+  }, [active])
 
   const fetchLogs = async () => {
     setLoading(true)

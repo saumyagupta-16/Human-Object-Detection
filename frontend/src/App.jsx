@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image, Sparkles } from 'lucide-react'
+import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image, Sparkles, Code } from 'lucide-react'
 import DashboardHome from './components/DashboardHome'
 import CamerasSection from './components/CamerasSection'
 import HumanDetection from './components/HumanDetection'
@@ -8,6 +8,7 @@ import MixtureDetection from './components/MixtureDetection'
 import AccountSettings from './components/AccountSettings'
 import ControlTower from './components/ControlTower'
 import SavedShots from './components/SavedShots'
+import CustomScripts from './components/CustomScripts'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -36,6 +37,13 @@ function App() {
     }
   }, [])
 
+  // Fetch stats when home tab becomes active
+  useEffect(() => {
+    if (activeTab === 'home') {
+      fetchStats()
+    }
+  }, [activeTab])
+
   // Create a silent audio alarm element
   useEffect(() => {
     const audioObj = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-700.wav')
@@ -45,6 +53,20 @@ function App() {
 
   // Disconnected camera warnings
   const [disconnectAlerts, setDisconnectAlerts] = useState([])
+
+  useEffect(() => {
+    const handleCustomScriptAlert = (e) => {
+      const alertItem = {
+        id: Date.now(),
+        message: e.detail.message
+      }
+      setDisconnectAlerts(prev => [alertItem, ...prev])
+    }
+    window.addEventListener('custom_script_alert', handleCustomScriptAlert)
+    return () => {
+      window.removeEventListener('custom_script_alert', handleCustomScriptAlert)
+    }
+  }, [])
 
   // Manage Websocket connection when logged in
   useEffect(() => {
@@ -302,6 +324,10 @@ function App() {
             <Sparkles size={20} />
             <span>Mixture Detection</span>
           </div>
+          <div className={`nav-link ${activeTab === 'custom_scripts' ? 'active' : ''}`} onClick={() => setActiveTab('custom_scripts')}>
+            <Code size={20} />
+            <span>Custom Scripts</span>
+          </div>
            <div className={`nav-link ${activeTab === 'control' ? 'active' : ''}`} onClick={() => setActiveTab('control')}>
             <Sliders size={20} />
             <span>Control Tower</span>
@@ -399,14 +425,33 @@ function App() {
           </div>
         )}
 
-        {activeTab === 'home' && <DashboardHome user={user} stats={dashboardStats} fetchStats={fetchStats} />}
-        {activeTab === 'cameras' && <CamerasSection user={user} setActiveTab={setActiveTab} />}
-        {activeTab === 'human' && <HumanDetection user={user} />}
-        {activeTab === 'object' && <ObjectDetection user={user} onClosed={fetchStats} />}
-        {activeTab === 'mixture' && <MixtureDetection user={user} />}
-        {activeTab === 'control' && <ControlTower user={user} />}
-        {activeTab === 'saved_shots' && <SavedShots user={user} />}
-        {activeTab === 'account' && <AccountSettings user={user} />}
+        <div style={{ display: activeTab === 'home' ? 'block' : 'none' }}>
+          <DashboardHome user={user} stats={dashboardStats} fetchStats={fetchStats} />
+        </div>
+        <div style={{ display: activeTab === 'cameras' ? 'block' : 'none' }}>
+          <CamerasSection user={user} setActiveTab={setActiveTab} active={activeTab === 'cameras'} />
+        </div>
+        <div style={{ display: activeTab === 'human' ? 'block' : 'none' }}>
+          <HumanDetection user={user} />
+        </div>
+        <div style={{ display: activeTab === 'object' ? 'block' : 'none' }}>
+          <ObjectDetection user={user} onClosed={fetchStats} />
+        </div>
+        <div style={{ display: activeTab === 'mixture' ? 'block' : 'none' }}>
+          <MixtureDetection user={user} />
+        </div>
+        <div style={{ display: activeTab === 'custom_scripts' ? 'block' : 'none' }}>
+          <CustomScripts user={user} onClosed={fetchStats} />
+        </div>
+        <div style={{ display: activeTab === 'control' ? 'block' : 'none' }}>
+          <ControlTower user={user} active={activeTab === 'control'} />
+        </div>
+        <div style={{ display: activeTab === 'saved_shots' ? 'block' : 'none' }}>
+          <SavedShots user={user} active={activeTab === 'saved_shots'} />
+        </div>
+        <div style={{ display: activeTab === 'account' ? 'block' : 'none' }}>
+          <AccountSettings user={user} />
+        </div>
       </div>
     </div>
   )

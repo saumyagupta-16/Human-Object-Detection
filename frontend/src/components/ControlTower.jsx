@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { Cpu, Gauge, Sliders, Settings2, RefreshCw, BarChart2 } from 'lucide-react'
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from 'recharts'
 
-function ControlTower({ user }) {
+function ControlTower({ user, active }) {
   const [cameras, setCameras] = useState([])
   const [selectedCam, setSelectedCam] = useState('')
   const [activeWorker, setActiveWorker] = useState(null)
@@ -25,40 +25,80 @@ function ControlTower({ user }) {
   const [loading, setLoading] = useState(false)
   const [successMsg, setSuccessMsg] = useState('')
 
+  // Watch for active tab switch
+  useEffect(() => {
+    if (active) {
+      fetchCameras()
+    }
+  }, [active])
+
+  // Listen to camera status changes or registry events to keep in sync
   useEffect(() => {
     fetchCameras()
+    
+    const handleWsStatusUpdate = () => {
+      fetchCameras()
+    }
+    window.addEventListener('camera_status_update', handleWsStatusUpdate)
+    window.addEventListener('camera_registered', handleWsStatusUpdate)
+    window.addEventListener('camera_deleted', handleWsStatusUpdate)
+    
+    return () => {
+      window.removeEventListener('camera_status_update', handleWsStatusUpdate)
+      window.removeEventListener('camera_registered', handleWsStatusUpdate)
+      window.removeEventListener('camera_deleted', handleWsStatusUpdate)
+    }
   }, [])
+
+  // Dynamic status/telemetry reset on select or status update
+  useEffect(() => {
+    const activeCamObj = cameras.find(c => String(c.id) === String(selectedCam))
+    if (!activeCamObj || activeCamObj.status !== 'connected') {
+      setTelemetry({
+        fps: 0,
+        latency: 0,
+        throughput: 0,
+        buffer_depth: 0,
+        quality: 70
+      })
+      setMetricHistory([])
+    }
+  }, [selectedCam, cameras])
 
   // Listen to WebSocket broadcasts for telemetry events
   useEffect(() => {
     const handleWsTelemetry = (e) => {
       const msg = e.detail
       if (msg && msg.event === 'telemetry' && String(msg.camera_id) === String(selectedCam)) {
-        setTelemetry({
-          fps: msg.fps,
-          latency: msg.latency,
-          throughput: msg.throughput,
-          buffer_depth: msg.buffer_depth,
-          quality: msg.quality
-        })
-        
-        setMetricHistory(prev => {
-          const newHistory = [...prev, {
-            time: new Date().toLocaleTimeString().slice(-8),
-            latency: msg.latency,
+        // Only set telemetry if the camera is actually reported as connected in the local list
+        const activeCamObj = cameras.find(c => String(c.id) === String(selectedCam))
+        if (activeCamObj && activeCamObj.status === 'connected') {
+          setTelemetry({
             fps: msg.fps,
-            throughput: msg.throughput
-          }]
-          // Keep last 30 data points
-          return newHistory.slice(-30)
-        })
+            latency: msg.latency,
+            throughput: msg.throughput,
+            buffer_depth: msg.buffer_depth,
+            quality: msg.quality
+          })
+          
+          setMetricHistory(prev => {
+            const newHistory = [...prev, {
+              time: new Date().toLocaleTimeString().slice(-8),
+              latency: msg.latency,
+              fps: msg.fps,
+              throughput: msg.throughput
+            }]
+            // Keep last 30 data points
+            return newHistory.slice(-30)
+          })
+        }
       }
     }
 
     // Custom browser event mapping from App.jsx ws listener
     window.addEventListener('telemetry_update', handleWsTelemetry)
     return () => window.removeEventListener('telemetry_update', handleWsTelemetry)
-  }, [selectedCam])
+  }, [selectedCam, cameras])
 
   const fetchCameras = async () => {
     try {

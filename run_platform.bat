@@ -5,6 +5,16 @@ echo   LAUNCHING INDUSTRIAL CAMERA AI MONITORING PLATFORM
 echo ===================================================
 echo.
 
+echo [0/2] Running automated environment setup...
+python setup_environment.py
+if %ERRORLEVEL% neq 0 (
+    echo.
+    echo ERROR: Environment setup failed. Please fix the errors above and try again.
+    pause
+    exit /b %ERRORLEVEL%
+)
+echo.
+
 echo [1/2] Starting Python FastAPI Backend on port 8000 (DEV profile)...
 start "Camera Backend API" cmd /k "cd backend && set ENV_PROFILE=development && ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app"
 

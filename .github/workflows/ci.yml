@@ -1,0 +1,56 @@
+name: Cross-Platform & Architecture CI
+
+on:
+  push:
+    branches: [ main, saumya-detects ]
+  pull_request:
+    branches: [ main, saumya-detects ]
+
+jobs:
+  validate-x64:
+    name: Test Environment on x64 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout Codebase
+        uses: actions/checkout@v3
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Run Auto Setup Automator
+        run: python setup_environment.py
+
+      - name: Verify Python Backend Dependency Import
+        run: |
+          # Use local venv python to import crucial modules to verify installation success
+          # Windows path uses .venv/Scripts/python, Linux uses .venv/bin/python
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            .venv/Scripts/python -c "import fastapi, cv2, numpy, sqlalchemy; print('x64 Windows Dependency Import Verified!')"
+          else
+            .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; print('x64 Linux Dependency Import Verified!')"
+          fi
+        shell: bash
+
+  validate-arm64:
+    name: Test Environment on ARM64 (macOS Apple Silicon)
+    runs-on: macos-14 # Apple Silicon ARM64 runner
+    steps:
+      - name: Checkout Codebase
+        uses: actions/checkout@v3
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Run Auto Setup Automator
+        run: python setup_environment.py
+
+      - name: Verify Python Backend Dependency Import
+        run: |
+          .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; print('ARM64 macOS Dependency Import Verified!')"

@@ -30,6 +30,28 @@ class DetectionConfig(BaseModel):
 def get_cameras(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return db.query(Camera).all()
 
+@router.get("/custom-scripts")
+def get_custom_scripts(current_user: User = Depends(get_current_user)):
+    """
+    Scans python_detection/custom_scripts for python files and returns details.
+    """
+    import os
+    scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "python_detection", "custom_scripts")
+    if not os.path.exists(scripts_dir):
+        return []
+    
+    scripts = []
+    for file in os.listdir(scripts_dir):
+        if file.endswith(".py") and not file.startswith("__"):
+            name = file[:-3]
+            display_name = name.replace("_", " ").title()
+            scripts.append({
+                "id": name,
+                "name": display_name,
+                "filename": file
+            })
+    return scripts
+
 # ───────────────────────────────────────────────────
 # IMPORTANT: /scan MUST be defined before /{camera_id}
 # Otherwise FastAPI will try to parse "scan" as int
@@ -208,3 +230,30 @@ def update_pipeline_params(camera_id: int, config: PipelineParamsConfig):
         raise HTTPException(status_code=400, detail="Camera is not streaming")
     worker.update_pipeline_params(config.quality, config.buffer_size)
     return {"status": "updated", "quality": config.quality, "buffer_size": config.buffer_size}
+
+class ScriptParamsConfig(BaseModel):
+    params: dict
+
+@router.post("/{camera_id}/script-params")
+def update_script_params(camera_id: int, config: ScriptParamsConfig):
+    worker = camera_registry.get_worker(camera_id)
+    if not worker:
+        raise HTTPException(status_code=400, detail="Camera is not streaming")
+    worker.custom_script_params = config.params
+    return {"status": "updated", "params": config.params}
+
+@router.post("/{camera_id}/snapshot")
+def take_snapshot(camera_id: int):
+    worker = camera_registry.get_worker(camera_id)
+    if not worker or not worker.is_running:
+        raise HTTPException(status_code=400, detail="Camera is not streaming")
+    
+    with worker.lock:
+        if len(worker.frame_queue) == 0:
+            raise HTTPException(status_code=400, detail="No frame available in buffer")
+        frame = worker.frame_queue[-1].copy()
+    
+    from app.services.async_storage import submit_save_task
+    submit_save_task(worker.camera_id, worker.name, "snapshot", ["manual_snapshot"], frame)
+    return {"status": "saved"}
+

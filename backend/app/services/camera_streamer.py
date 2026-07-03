@@ -50,6 +50,7 @@ class ThreadedCameraWorker:
         self.last_detection_time = 0
         self.cooldown_seconds = 3.0
         self.tracked_persons = []
+        self.custom_script_params = {}
 
     def start(self):
         if not self.is_running:
@@ -129,6 +130,21 @@ class ThreadedCameraWorker:
                 time.sleep(0.01)
                 continue
                 
+            # Apply dynamic digital zoom if zoom_level parameter is set
+            if hasattr(self, "custom_script_params") and self.custom_script_params and "zoom_level" in self.custom_script_params:
+                try:
+                    zoom_level = float(self.custom_script_params["zoom_level"])
+                    if zoom_level > 1.0:
+                        h_z, w_z = frame.shape[:2]
+                        cw_z = int(w_z / zoom_level)
+                        ch_z = int(h_z / zoom_level)
+                        x_z = (w_z - cw_z) // 2
+                        y_z = (h_z - ch_z) // 2
+                        cropped = frame[y_z:y_z+ch_z, x_z:x_z+cw_z]
+                        frame = cv2.resize(cropped, (w_z, h_z))
+                except Exception:
+                    pass
+
             processed_frame = frame
             detected_list = []
             count = 0
@@ -139,6 +155,22 @@ class ThreadedCameraWorker:
                     processed_frame, count, detected_list = ShapeClassifier.classify_frame(
                         frame, target_shape=self.target_filter
                     )
+                elif self.detection_mode == "custom":
+                    try:
+                        import importlib
+                        sanitized_script = "".join(c for c in self.target_filter if c.isalnum() or c == "_")
+                        module = importlib.import_module(f"python_detection.custom_scripts.{sanitized_script}")
+                        importlib.reload(module)
+                        try:
+                            processed_frame, count, detected_list = module.process_frame(frame, self.custom_script_params)
+                        except TypeError:
+                            processed_frame, count, detected_list = module.process_frame(frame)
+                    except Exception as e:
+                        processed_frame = frame.copy()
+                        cv2.putText(processed_frame, f"SCRIPT ERROR: {str(e)[:35]}", (15, 60),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
+                        count = 0
+                        detected_list = []
                 elif self.detection_mode == "human":
                     processed_frame, count, detected_list, bounding_boxes = human_detector.detect(
                         frame, target_type=self.target_filter
@@ -328,7 +360,7 @@ class ThreadedCameraWorker:
                     )
                     
                 # Queue storage save asynchronously to prevent main pipeline blocks
-                if count > 0:
+                if count > 0 and self.detection_mode != "custom":
                     current_time = time.time()
                     if current_time - self.last_detection_time > self.cooldown_seconds:
                         self.last_detection_time = current_time
