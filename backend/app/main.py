@@ -82,6 +82,14 @@ def startup_event():
             ))
             
         db.commit()
+
+        # Re-register all cameras from DB into the in-memory registry
+        # This ensures camera workers are available after a server restart
+        all_cameras = db.query(Camera).all()
+        for cam in all_cameras:
+            camera_registry.register_camera(cam.id, cam.name, cam.source, cam.type)
+            print(f"Re-registered camera: [{cam.id}] {cam.name} (source={cam.source})")
+
     except Exception as e:
         print(f"Error seeding database: {e}")
     finally:

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+import os
 from app.db.database import get_db
 from app.db.models import Camera, DetectionLog, SystemTask, User
 from app.routers.auth import get_current_user
@@ -30,10 +31,15 @@ def get_dashboard_stats(db: Session = Depends(get_db), current_user: User = Depe
     
     distribution = {t[0]: t[1] for t in log_types}
     
+    # Fetch all camera objects for client-side name resolutions
+    cams = db.query(Camera).all()
+    cams_list = [{"id": c.id, "name": c.name} for c in cams]
+    
     return {
         "cameras": {
             "total": total_cameras,
-            "active": active_cameras
+            "active": active_cameras,
+            "list": cams_list
         },
         "detections": {
             "total": total_detections,
@@ -69,3 +75,41 @@ def get_detection_logs(db: Session = Depends(get_db), current_user: User = Depen
         })
         
     return result
+
+@router.delete("/logs/delete")
+def delete_detection_logs(
+    log_ids: str = None,  # comma separated e.g. "1,2,3" or "all"
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not log_ids:
+        return {"message": "No IDs provided"}
+    
+    if log_ids == "all":
+        # Delete all files
+        logs = db.query(DetectionLog).all()
+        for log in logs:
+            if log.screenshot_path:
+                clean_path = log.screenshot_path.replace("/static/", "storage/")
+                if os.path.exists(clean_path):
+                    try:
+                        os.remove(clean_path)
+                    except Exception:
+                        pass
+        db.query(DetectionLog).delete()
+        db.commit()
+        return {"message": "All saved snapshots deleted"}
+        
+    ids = [int(x) for x in log_ids.split(",") if x.strip()]
+    logs = db.query(DetectionLog).filter(DetectionLog.id.in_(ids)).all()
+    for log in logs:
+        if log.screenshot_path:
+            clean_path = log.screenshot_path.replace("/static/", "storage/")
+            if os.path.exists(clean_path):
+                try:
+                    os.remove(clean_path)
+                except Exception:
+                    pass
+        db.delete(log)
+    db.commit()
+    return {"message": f"Successfully deleted {len(logs)} snapshots"}

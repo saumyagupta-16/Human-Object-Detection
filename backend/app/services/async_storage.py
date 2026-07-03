@@ -38,9 +38,7 @@ def _save_detection_blocking(camera_id: int, camera_name: str, mode: str, items:
         db.commit()
         
         # Broadcast real-time websocket alert event
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(manager.broadcast({
+        manager.broadcast_threadsafe({
             "event": "detection",
             "camera_id": camera_id,
             "camera_name": camera_name,
@@ -49,8 +47,7 @@ def _save_detection_blocking(camera_id: int, camera_name: str, mode: str, items:
             "details": ", ".join(items),
             "screenshot": f"/static/{dir_name}/{filename}",
             "timestamp": datetime.now().isoformat()
-        }))
-        loop.close()
+        })
     except Exception as e:
         print(f"Async storage pipeline error: {e}")
     finally:

@@ -7,12 +7,15 @@ from app.routers.auth import get_current_user, require_role
 from app.services.camera_streamer import camera_registry
 from app.services.websocket_manager import manager
 import cv2
-from python_detection.camera_radar import CameraRadar
 import time
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/cameras", tags=["cameras"])
+
+# Thread pool for blocking camera operations (cv2 I/O)
+_scan_executor = ThreadPoolExecutor(max_workers=2)
 
 class CameraCreate(BaseModel):
     name: str
@@ -27,12 +30,55 @@ class DetectionConfig(BaseModel):
 def get_cameras(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return db.query(Camera).all()
 
+# ───────────────────────────────────────────────────
+# IMPORTANT: /scan MUST be defined before /{camera_id}
+# Otherwise FastAPI will try to parse "scan" as int
+# and return 422 Unprocessable Entity before reaching here.
+# ───────────────────────────────────────────────────
+@router.get("/scan")
+async def scan_webcams(current_user: User = Depends(get_current_user)):
+    """
+    Scans local hardware indices (0-4) to discover active built-in or USB webcams.
+    Runs in a thread pool to avoid blocking the async event loop.
+    """
+    def _do_scan():
+        import sys
+        active_devices = []
+        for index in range(5):
+            try:
+                # Use DSHOW on Windows for faster device enumeration
+                backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
+                cap = cv2.VideoCapture(index, backend)
+                if cap.isOpened():
+                    ret, _ = cap.read()
+                    if ret:
+                        active_devices.append({
+                            "name": f"Local Webcam {index}",
+                            "source": str(index),
+                            "type": "usb"
+                        })
+                cap.release()
+            except Exception:
+                pass
+        return active_devices
+
+    loop = asyncio.get_event_loop()
+    devices = await loop.run_in_executor(_scan_executor, _do_scan)
+    return devices
+
 @router.post("")
-def create_camera(
-    camera_data: CameraCreate, 
-    db: Session = Depends(get_db), 
+async def create_camera(
+    camera_data: CameraCreate,
+    db: Session = Depends(get_db),
     current_user: User = Depends(require_role(["Admin", "Engineer"]))
 ):
+    # Validate USB source is a valid integer index
+    if camera_data.type == "usb":
+        try:
+            int(camera_data.source)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="USB source must be a numeric index (e.g. 0, 1, 2)")
+
     camera = Camera(
         name=camera_data.name,
         type=camera_data.type,
@@ -42,50 +88,44 @@ def create_camera(
     db.add(camera)
     db.commit()
     db.refresh(camera)
-    
-    # Register in active camera registry
+
+    # Register in active camera registry (in-memory workers dict)
     camera_registry.register_camera(camera.id, camera.name, camera.source, camera.type)
-    
+
     # Broadcast WS event
     try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(manager.broadcast({
+        await manager.broadcast({
             "event": "camera_registered",
             "camera_id": camera.id
-        }))
-        loop.close()
+        })
     except Exception as e:
         print(f"Error broadcasting camera registration: {e}")
-        
+
     return camera
 
 @router.delete("/{camera_id}")
-def delete_camera(
-    camera_id: int, 
-    db: Session = Depends(get_db), 
+async def delete_camera(
+    camera_id: int,
+    db: Session = Depends(get_db),
     current_user: User = Depends(require_role(["Admin"]))
 ):
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
-        
+
     camera_registry.remove_camera(camera_id)
     db.delete(camera)
     db.commit()
-    
+
     # Broadcast WS event
     try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(manager.broadcast({
+        await manager.broadcast({
             "event": "camera_deleted",
             "camera_id": camera_id
-        }))
-        loop.close()
+        })
     except Exception as e:
         print(f"Error broadcasting camera deletion: {e}")
-        
+
     return {"message": "Camera deleted successfully"}
 
 @router.post("/{camera_id}/start")
@@ -93,14 +133,13 @@ async def start_camera(camera_id: int, db: Session = Depends(get_db)):
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
-        
+
     worker = camera_registry.get_worker(camera_id)
     if not worker:
         worker = camera_registry.register_camera(camera.id, camera.name, camera.source, camera.type)
-    
+
     worker.start()
-    
-    # Broadcast status change immediately from the main thread event loop
+
     await manager.broadcast({
         "event": "camera_status_update",
         "camera_id": camera_id,
@@ -113,8 +152,7 @@ async def stop_camera(camera_id: int):
     worker = camera_registry.get_worker(camera_id)
     if worker:
         worker.stop()
-        
-    # Broadcast status change immediately from the main thread event loop
+
     await manager.broadcast({
         "event": "camera_status_update",
         "camera_id": camera_id,
@@ -127,32 +165,23 @@ def set_detection(camera_id: int, config: DetectionConfig):
     worker = camera_registry.get_worker(camera_id)
     if not worker:
         raise HTTPException(status_code=400, detail="Camera stream is not running")
-        
+
     if config.mode == "none":
         worker.disable_detection()
     else:
         worker.enable_detection(config.mode, config.target)
-        
-    return {"status": "configured", "detection": config.mode, "target": config.target}
 
-# Auto detect active webcams
-@router.get("/scan")
-def scan_webcams(current_user: User = Depends(get_current_user)):
-    """
-    Scans to detect active built-in or USB webcams using CameraRadar.
-    """
-    return CameraRadar.scan_local_devices()
+    return {"status": "configured", "detection": config.mode, "target": config.target}
 
 # MJPEG Stream generator
 def generate_mjpeg_stream(worker):
     while worker.is_running:
         with worker.lock:
             if worker.encoded_frame is None:
-                # Wait briefly for a frame
                 time.sleep(0.01)
                 continue
             frame_bytes = worker.encoded_frame
-            
+
         yield (b'--frame\r\n'
                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
         time.sleep(0.04)  # ~25 FPS output limit
@@ -162,7 +191,7 @@ def get_stream(camera_id: int):
     worker = camera_registry.get_worker(camera_id)
     if not worker or not worker.is_running:
         raise HTTPException(status_code=400, detail="Camera is not streaming. Start it first.")
-        
+
     return StreamingResponse(
         generate_mjpeg_stream(worker),
         media_type="multipart/x-mixed-replace; boundary=frame"

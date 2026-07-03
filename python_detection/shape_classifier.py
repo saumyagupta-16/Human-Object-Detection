@@ -66,8 +66,10 @@ class ShapeClassifier:
                     shape_name = "cube"
 
             # Filter shape list
-            if target_shape and target_shape.lower() != "all" and shape_name != target_shape.lower():
-                continue
+            if target_shape:
+                targets = [t.strip().lower() for t in target_shape.split(",")] if isinstance(target_shape, str) else [t.lower() for t in target_shape]
+                if "all" not in targets and shape_name.lower() not in targets:
+                    continue
                 
             if shape_name != "unknown":
                 detection_count += 1

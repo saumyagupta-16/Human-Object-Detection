@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings
 from pydantic import ConfigDict
 
 # Append workspace root directory to sys.path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
 # Dynamic profile config loading
 env_profile = os.environ.get("ENV_PROFILE", "development")
@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./camera_platform.db"
     JWT_SECRET: str = "965f7c32bf7e8284649b1062b8b9f9350619a9307d898a83424d852a32c25350"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 525600
     SCREENSHOTS_DIR: str = "storage/screenshots"
     PIPELINE_MAX_BUFFER: int = 15
     DEFAULT_JPEG_QUALITY: int = 70

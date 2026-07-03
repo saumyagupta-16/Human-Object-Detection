@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image } from 'lucide-react'
+import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image, Sparkles } from 'lucide-react'
 import DashboardHome from './components/DashboardHome'
 import CamerasSection from './components/CamerasSection'
 import HumanDetection from './components/HumanDetection'
 import ObjectDetection from './components/ObjectDetection'
+import MixtureDetection from './components/MixtureDetection'
 import AccountSettings from './components/AccountSettings'
 import ControlTower from './components/ControlTower'
 import SavedShots from './components/SavedShots'
@@ -41,6 +42,9 @@ function App() {
     audioObj.volume = 0.5
     audioRef.current = audioObj
   }, [])
+
+  // Disconnected camera warnings
+  const [disconnectAlerts, setDisconnectAlerts] = useState([])
 
   // Manage Websocket connection when logged in
   useEffect(() => {
@@ -115,6 +119,18 @@ function App() {
           if (msg.event === 'camera_status_update') {
             const customEvent = new CustomEvent('camera_status_update', { detail: msg })
             window.dispatchEvent(customEvent)
+            
+            // Add custom disconnect alert popup
+            if (msg.status === 'disconnected') {
+              // Fetch camera name
+              const camObj = dashboardStats?.cameras?.list?.find(c => Number(c.id) === Number(msg.camera_id))
+              const camName = camObj ? camObj.name : `Camera #${msg.camera_id}`
+              const alertItem = {
+                id: Date.now(),
+                message: `WORKSTATION ALERT: ${camName} got disconnected.`
+              }
+              setDisconnectAlerts(prev => [alertItem, ...prev])
+            }
           }
         }
       }
@@ -128,13 +144,37 @@ function App() {
     }
   }, [user])
 
+  // Global auth-aware fetch: auto-logout on 401
+  const authFetch = async (url, options = {}) => {
+    const res = await fetch(url, {
+      ...options,
+      headers: {
+        ...(options.headers || {}),
+        'Authorization': `Bearer ${user?.token || ''}`
+      }
+    })
+    if (res.status === 401) {
+      console.warn('[AUTH] Token expired or invalid – forcing re-login')
+      handleLogout()
+      return null
+    }
+    return res
+  }
+
+  // Expose authFetch globally so child components can call it
+  useEffect(() => {
+    if (user) {
+      window.__authFetch = authFetch
+    } else {
+      window.__authFetch = null
+    }
+  }, [user])
+
   const fetchStats = async () => {
     if (!user) return
     try {
-      const res = await fetch('/api/analytics/dashboard', {
-        headers: { 'Authorization': `Bearer ${user.token}` }
-      })
-      if (res.ok) {
+      const res = await authFetch('/api/analytics/dashboard')
+      if (res && res.ok) {
         const data = await res.json()
         setDashboardStats(data)
       }
@@ -258,6 +298,10 @@ function App() {
             <Radio size={20} />
             <span>Object Shape CV</span>
           </div>
+          <div className={`nav-link ${activeTab === 'mixture' ? 'active' : ''}`} onClick={() => setActiveTab('mixture')}>
+            <Sparkles size={20} />
+            <span>Mixture Detection</span>
+          </div>
            <div className={`nav-link ${activeTab === 'control' ? 'active' : ''}`} onClick={() => setActiveTab('control')}>
             <Sliders size={20} />
             <span>Control Tower</span>
@@ -291,21 +335,75 @@ function App() {
 
       {/* Main Content Area */}
       <div className="main-content">
+        {/* Hacker Style Red Disconnect Banner */}
+        {disconnectAlerts.map(alert => (
+          <div key={alert.id} className="animate-fade-in" style={{
+            background: 'rgba(7, 10, 19, 0.95)',
+            border: '2px solid var(--danger)',
+            boxShadow: '0 0 20px rgba(255, 8, 68, 0.4), inset 0 0 10px rgba(255, 8, 68, 0.2)',
+            borderRadius: '8px',
+            padding: '16px 20px',
+            marginBottom: '20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontFamily: 'monospace'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--danger)', animation: 'pulse-glow 1s infinite' }}></span>
+              <span style={{ color: 'var(--danger)', fontWeight: 800, fontSize: '0.9rem', letterSpacing: '1px' }}>
+                [SYSTEM FAULT] {alert.message}
+              </span>
+            </div>
+            <button 
+              onClick={() => setDisconnectAlerts(prev => prev.filter(a => a.id !== alert.id))}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--danger)',
+                cursor: 'pointer',
+                fontSize: '1.2rem',
+                fontWeight: 'bold',
+                padding: '0 8px'
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+
         {/* Real-time Toast Alerts Header */}
         {notifications.length > 0 && (
-          <div className="glass-panel animate-fade-in" style={{ display: 'flex', alignItems: 'center', gap: '15px', padding: '12px 20px', marginBottom: '25px', borderColor: 'var(--primary)', background: 'rgba(0, 242, 254, 0.05)' }}>
+          <div className="glass-panel animate-fade-in" style={{ display: 'flex', alignItems: 'center', gap: '15px', padding: '12px 20px', marginBottom: '25px', borderColor: 'var(--primary)', background: 'rgba(0, 242, 254, 0.05)', position: 'relative' }}>
             <Bell size={20} className="glow-active" style={{ color: 'var(--primary)', borderRadius: '50%' }} />
             <div style={{ flex: 1 }}>
               <span style={{ fontWeight: 600, color: '#fff' }}>[ALERT] {notifications[0].camera_name}:</span> Detected {notifications[0].details} ({notifications[0].count} match)
             </div>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{new Date(notifications[0].timestamp).toLocaleTimeString()}</span>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginRight: '25px' }}>{new Date(notifications[0].timestamp).toLocaleTimeString()}</span>
+            <button 
+              onClick={() => setNotifications([])} 
+              style={{
+                position: 'absolute',
+                right: '12px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                fontSize: '1rem'
+              }}
+            >
+              ✕
+            </button>
           </div>
         )}
 
         {activeTab === 'home' && <DashboardHome user={user} stats={dashboardStats} fetchStats={fetchStats} />}
-        {activeTab === 'cameras' && <CamerasSection user={user} />}
+        {activeTab === 'cameras' && <CamerasSection user={user} setActiveTab={setActiveTab} />}
         {activeTab === 'human' && <HumanDetection user={user} />}
         {activeTab === 'object' && <ObjectDetection user={user} onClosed={fetchStats} />}
+        {activeTab === 'mixture' && <MixtureDetection user={user} />}
         {activeTab === 'control' && <ControlTower user={user} />}
         {activeTab === 'saved_shots' && <SavedShots user={user} />}
         {activeTab === 'account' && <AccountSettings user={user} />}

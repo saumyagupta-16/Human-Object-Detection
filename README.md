@@ -18,7 +18,7 @@ Ensure you have **Python 3.8+** and **Node.js 16+** installed.
      ```bash
      cd backend
      pip install -r requirements.txt
-     python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+     python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app
      ```
    - **Frontend**:
      ```bash

@@ -213,13 +213,113 @@ class ThreadedCameraWorker:
                                 submit_save_task(
                                     self.camera_id, 
                                     self.name, 
-                                    self.detection_mode, 
+                                    "human", 
                                     [detected_list[0] if detected_list else "human"], 
                                     processed_frame
                                 )
                                 
                     self.tracked_persons = new_tracked_persons
                     # Suppress the default asynchronous save task block
+                    count = 0
+                    detected_list = []
+                elif self.detection_mode == "mixture":
+                    # target_filter is a comma-separated list of active indicators: e.g. "human,circle"
+                    filters = [f.strip().lower() for f in self.target_filter.split(",")] if self.target_filter else []
+                    
+                    h_count = 0
+                    h_list = []
+                    bounding_boxes = []
+                    s_count = 0
+                    s_list = []
+                    
+                    # Run human detection only if 'human' is selected (or if list is empty/all)
+                    if not filters or "human" in filters or "all" in filters:
+                        processed_frame, h_count, h_list, bounding_boxes = human_detector.detect(
+                            frame, target_type="all"
+                        )
+                    else:
+                        processed_frame = frame.copy()
+                        
+                    # Run shape detection only if any shape is selected (or if list is empty/all)
+                    shape_keywords = {"circle", "square", "rectangle", "triangle", "pentagon", "cube"}
+                    active_shapes = [f for f in filters if f in shape_keywords]
+                    if not filters or "all" in filters or active_shapes:
+                        # Construct a comma-separated target shape filter string for target drawing inside classify_frame
+                        target_shape_str = ",".join(active_shapes) if active_shapes and "all" not in filters else "all"
+                        processed_frame, s_count, raw_s_list = ShapeClassifier.classify_frame(
+                            processed_frame, target_shape=target_shape_str
+                        )
+                        s_list = raw_s_list
+                        s_count = len(raw_s_list)
+                    
+                    current_time = time.time()
+                    
+                    # Track humans and trigger notifications
+                    new_tracked_persons = []
+                    self.tracked_persons = [p for p in self.tracked_persons if current_time - p["last_seen"] < 10.0]
+                    for bx in bounding_boxes:
+                        crop = frame[max(0, bx[1]):min(frame.shape[0], bx[3]), max(0, bx[0]):min(frame.shape[1], bx[2])]
+                        if crop.size == 0:
+                            continue
+                        crop_resized = cv2.resize(crop, (64, 128))
+                        hsv = cv2.cvtColor(crop_resized, cv2.COLOR_BGR2HSV)
+                        hist = cv2.calcHist([hsv], [0, 1], None, [8, 8], [0, 180, 0, 256])
+                        cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+                        
+                        matched_person = None
+                        best_iou = 0.0
+                        for p in self.tracked_persons:
+                            x1 = max(bx[0], p["box"][0])
+                            y1 = max(bx[1], p["box"][1])
+                            x2 = min(bx[2], p["box"][2])
+                            y2 = min(bx[3], p["box"][3])
+                            intersection = max(0, x2 - x1) * max(0, y2 - y1)
+                            area1 = (bx[2] - bx[0]) * (bx[3] - bx[1])
+                            area2 = (p["box"][2] - p["box"][0]) * (p["box"][3] - p["box"][1])
+                            union = area1 + area2 - intersection
+                            iou = intersection / max(1.0, union)
+                            if iou > 0.25 and iou > best_iou:
+                                best_iou = iou
+                                matched_person = p
+                                
+                        if matched_person is not None:
+                            matched_person["box"] = bx
+                            matched_person["last_seen"] = current_time
+                            new_tracked_persons.append(matched_person)
+                        else:
+                            is_returning = False
+                            for p in self.tracked_persons:
+                                similarity = cv2.compareHist(p["hist"], hist, cv2.HISTCMP_CORREL)
+                                if similarity > 0.75:
+                                    p["box"] = bx
+                                    p["last_seen"] = current_time
+                                    new_tracked_persons.append(p)
+                                    is_returning = True
+                                    break
+                            if not is_returning:
+                                new_person = {
+                                    "box": bx,
+                                    "hist": hist,
+                                    "last_seen": current_time
+                                }
+                                new_tracked_persons.append(new_person)
+                                self.tracked_persons.append(new_person)
+                                # Log human detection immediately
+                                submit_save_task(
+                                    self.camera_id, 
+                                    self.name, 
+                                    "human", 
+                                    [h_list[0]] if h_list else ["human"], 
+                                    processed_frame
+                                )
+                    self.tracked_persons = new_tracked_persons
+                    
+                    # Submit shape classification saves on cooldown
+                    if s_count > 0:
+                        if current_time - self.last_detection_time > self.cooldown_seconds:
+                            self.last_detection_time = current_time
+                            submit_save_task(self.camera_id, self.name, "shape", s_list, processed_frame)
+                            
                     count = 0
                     detected_list = []
                 elif self.detection_mode == "orb":
@@ -273,9 +373,7 @@ class ThreadedCameraWorker:
             cap.release()
 
     def _broadcast_pipeline_telemetry(self):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(manager.broadcast({
+        manager.broadcast_threadsafe({
             "event": "telemetry",
             "camera_id": self.camera_id,
             "fps": round(self.fps, 1),
@@ -283,8 +381,7 @@ class ThreadedCameraWorker:
             "throughput": round(self.throughput_kbps, 1),
             "buffer_depth": len(self.frame_queue),
             "quality": self.jpeg_quality
-        }))
-        loop.close()
+        })
 
     def _log_task(self, details: str, status: str, progress: int):
         db = SessionLocal()
@@ -299,9 +396,7 @@ class ThreadedCameraWorker:
             task.progress = progress
             db.commit()
             
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(manager.broadcast({
+            manager.broadcast_threadsafe({
                 "event": "task_update",
                 "task": {
                     "id": task.id,
@@ -311,8 +406,7 @@ class ThreadedCameraWorker:
                     "details": task.details,
                     "started_at": task.started_at.isoformat()
                 }
-            }))
-            loop.close()
+            })
         except Exception as e:
             print(f"Error logging task: {e}")
         finally:

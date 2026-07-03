@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Video, Plus, Trash2, ShieldAlert, CheckCircle2, AlertTriangle, Search } from 'lucide-react'
 
-function CamerasSection({ user }) {
+function CamerasSection({ user, setActiveTab }) {
   const [cameras, setCameras] = useState([])
   const [scannedCameras, setScannedCameras] = useState([])
   const [scanning, setScanning] = useState(false)
@@ -13,7 +13,7 @@ function CamerasSection({ user }) {
   const [errorMsg, setErrorMsg] = useState('')
 
   // Advanced section states
-  const [activeTab, setActiveTab] = useState('usb') // 'usb' or 'network'
+  const [activeTabLocal, setActiveTabLocal] = useState('usb') // 'usb' or 'network'
   const [selectedProtocol, setSelectedProtocol] = useState('rtsp')
   const [useBuilder, setUseBuilder] = useState(true)
 
@@ -51,7 +51,7 @@ function CamerasSection({ user }) {
 
   // Get preview or constructed source URL
   const getConstructedSource = () => {
-    if (activeTab === 'usb') {
+    if (activeTabLocal === 'usb') {
       return source || '0'
     }
 
@@ -111,12 +111,43 @@ function CamerasSection({ user }) {
       const res = await fetch('/api/cameras', {
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
+      if (res.status === 401) {
+        // Token expired - global handler will log out
+        if (window.__authFetch) window.__authFetch('/api/cameras')
+        return
+      }
       if (res.ok) {
         const data = await res.json()
         setCameras(data)
+        // Auto-register built-in webcam (index 0) if no cameras exist yet
+        if (data.length === 0 && user.role !== 'Operator') {
+          await autoRegisterBuiltInWebcam()
+        }
       }
     } catch (e) {
       console.error(e)
+    }
+  }
+
+  const autoRegisterBuiltInWebcam = async () => {
+    try {
+      const res = await fetch('/api/cameras', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${user.token}`
+        },
+        body: JSON.stringify({
+          name: 'Built-In Webcam',
+          type: 'usb',
+          source: '0'
+        })
+      })
+      if (res.ok) {
+        fetchCameras()
+      }
+    } catch (e) {
+      console.error('Auto-register failed:', e)
     }
   }
 
@@ -143,14 +174,29 @@ function CamerasSection({ user }) {
       const res = await fetch('/api/cameras/scan', {
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
+      if (res.status === 401) {
+        setErrorMsg('Session expired. Please log out and log back in.')
+        if (window.__authFetch) window.__authFetch('/api/cameras/scan')
+        return
+      }
       if (res.ok) {
         const data = await res.json()
-        setScannedCameras(data)
+        if (data.length === 0) {
+          setErrorMsg('No webcams detected on indices 0-4. Your camera may be in use by another app, or try restarting the system.')
+        } else {
+          setScannedCameras(data)
+          setErrorMsg('')
+        }
       } else {
-        setErrorMsg('Failed to probe local cameras.')
+        let detail = `Scan failed (HTTP ${res.status})`
+        try {
+          const errJson = await res.json()
+          if (errJson.detail) detail = errJson.detail
+        } catch (_) {}
+        setErrorMsg(detail)
       }
     } catch (e) {
-      setErrorMsg('Error connecting to scanner.')
+      setErrorMsg('Network error: could not reach backend to scan cameras.')
     } finally {
       setScanning(false)
     }
@@ -159,39 +205,39 @@ function CamerasSection({ user }) {
   const handleAddCamera = async (e) => {
     e.preventDefault()
     setErrorMsg('')
-    
-    // Auth validation - Operators cannot edit
     if (user.role === 'Operator') {
       setErrorMsg('Forbidden: Operators cannot add cameras.')
       return
     }
 
-    const finalType = activeTab === 'usb' ? 'usb' : selectedProtocol
-    const finalSource = getConstructedSource()
-
     try {
+      const targetSource = getConstructedSource()
       const res = await fetch('/api/cameras', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${user.token}`
         },
-        body: JSON.stringify({ name, type: finalType, source: finalSource })
+        body: JSON.stringify({
+          name,
+          type: activeTabLocal === 'usb' ? 'usb' : selectedProtocol,
+          source: targetSource
+        })
       })
-
-      if (res.ok) {
-        setName('')
-        setSource('0')
-        setIpAddress('')
-        setUsername('')
-        setPassword('')
-        fetchCameras()
-      } else {
-        const err = await res.json()
-        setErrorMsg(err.detail || 'Failed to add camera.')
+      if (res.status === 401) {
+        setErrorMsg('Session expired. Please log out and log back in.')
+        if (window.__authFetch) window.__authFetch('/api/cameras')
+        return
       }
-    } catch (e) {
-      setErrorMsg('Connection error.')
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.detail || 'Failed to register camera')
+      }
+      setName('')
+      setSource('0')
+      fetchCameras()
+    } catch (err) {
+      setErrorMsg(err.message)
     }
   }
 
@@ -287,27 +333,48 @@ function CamerasSection({ user }) {
               </div>
             ) : (
               cameras.map(cam => (
-                <div key={cam.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px', background: 'rgba(7, 10, 19, 0.4)', borderRadius: '10px', border: '1px solid var(--border-glass)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '40px', height: '40px', borderRadius: '8px', background: 'rgba(0, 242, 254, 0.1)', display: 'flex', alignItems: 'center', justifyValue: 'center', justifyContent: 'center' }}>
-                      <Video size={18} style={{ color: 'var(--primary)' }} />
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{cam.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', wordBreak: 'break-all', maxWidth: '180px' }}>
-                        Type: {cam.type.toUpperCase()} | Source: {cam.source}
+                <div key={cam.id} style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: 'rgba(7, 10, 19, 0.4)', borderRadius: '10px', border: '1px solid var(--border-glass)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div style={{ width: '40px', height: '40px', borderRadius: '8px', background: 'rgba(0, 242, 254, 0.1)', display: 'flex', alignItems: 'center', justifyValue: 'center', justifyContent: 'center' }}>
+                        <Video size={18} style={{ color: 'var(--primary)' }} />
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{cam.name}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', wordBreak: 'break-all', maxWidth: '180px' }}>
+                          Type: {cam.type.toUpperCase()} | Source: {cam.source}
+                        </div>
                       </div>
                     </div>
+                    <div>
+                      {getStatusBadge(cam.status)}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                    {getStatusBadge(cam.status)}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '10px' }}>
+                    {cam.status === 'connected' && setActiveTab && (
+                      <button
+                        onClick={() => setActiveTab('mixture')}
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: '0.8rem',
+                          fontWeight: 600,
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          background: 'rgba(0, 255, 135, 0.1)',
+                          color: 'var(--success)',
+                          border: '1px solid rgba(0, 255, 135, 0.2)'
+                        }}
+                      >
+                        Go to Stream
+                      </button>
+                    )}
                     <button 
                       onClick={() => handleToggleConnect(cam.id, cam.status === 'connected')}
                       style={{
                         padding: '6px 12px',
                         fontSize: '0.8rem',
                         fontWeight: 600,
-                        border: 'none',
                         borderRadius: '6px',
                         cursor: 'pointer',
                         background: cam.status === 'connected' ? 'rgba(255, 8, 68, 0.15)' : 'rgba(0, 242, 254, 0.15)',
@@ -353,14 +420,14 @@ function CamerasSection({ user }) {
               <div style={{ display: 'flex', gap: '10px', background: 'rgba(7, 10, 19, 0.6)', padding: '4px', borderRadius: '8px', border: '1px solid var(--border-glass)' }}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('usb')}
+                  onClick={() => setActiveTabLocal('usb')}
                   style={{
                     flex: 1,
                     padding: '8px',
                     borderRadius: '6px',
                     border: 'none',
-                    background: activeTab === 'usb' ? 'var(--primary)' : 'transparent',
-                    color: activeTab === 'usb' ? '#070a13' : 'var(--text-muted)',
+                    background: activeTabLocal === 'usb' ? 'var(--primary)' : 'transparent',
+                    color: activeTabLocal === 'usb' ? '#070a13' : 'var(--text-muted)',
                     fontWeight: 600,
                     cursor: 'pointer',
                     fontSize: '0.85rem'
@@ -370,14 +437,14 @@ function CamerasSection({ user }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('network')}
+                  onClick={() => setActiveTabLocal('network')}
                   style={{
                     flex: 1,
                     padding: '8px',
                     borderRadius: '6px',
                     border: 'none',
-                    background: activeTab === 'network' ? 'var(--primary)' : 'transparent',
-                    color: activeTab === 'network' ? '#070a13' : 'var(--text-muted)',
+                    background: activeTabLocal === 'network' ? 'var(--primary)' : 'transparent',
+                    color: activeTabLocal === 'network' ? '#070a13' : 'var(--text-muted)',
                     fontWeight: 600,
                     cursor: 'pointer',
                     fontSize: '0.85rem'
@@ -388,7 +455,7 @@ function CamerasSection({ user }) {
               </div>
 
               {/* USB webcam option */}
-              {activeTab === 'usb' && (
+              {activeTabLocal === 'usb' && (
                 <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Webcam Input Index</label>
                   <input 
@@ -404,7 +471,7 @@ function CamerasSection({ user }) {
               )}
 
               {/* Network / Advanced options */}
-              {activeTab === 'network' && (
+              {activeTabLocal === 'network' && (
                 <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                   {/* Protocol Selector */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
