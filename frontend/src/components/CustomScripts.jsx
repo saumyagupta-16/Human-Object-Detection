@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { Play, Square, Code, Cpu, Sliders, Activity, Server, Sparkles, HelpCircle, ZoomIn, Eye, Sun, SlidersHorizontal, Camera } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Play, Square, Code, Cpu, Sliders, Activity, Server, Sparkles, HelpCircle, ZoomIn, Eye, Sun, SlidersHorizontal, Camera, Maximize, Minimize, Smartphone } from 'lucide-react'
 
 function CustomScripts({ user, onClosed }) {
   const [cameras, setCameras] = useState([])
@@ -12,6 +13,20 @@ function CustomScripts({ user, onClosed }) {
   const [streamKey, setStreamKey] = useState(Date.now())
   const [cameraStatus, setCameraStatus] = useState('disconnected')
   const [snapshotLoading, setSnapshotLoading] = useState(false)
+
+  const [flipH, setFlipH] = useState(false)
+  const [flipV, setFlipV] = useState(false)
+  const [rotation, setRotation] = useState(0)
+  const [isFullscreenMode, setIsFullscreenMode] = useState(false)
+  const [liveTime, setLiveTime] = useState('')
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = new Date()
+      setLiveTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+    }, 1000)
+    return () => clearInterval(t)
+  }, [])
 
   // Use ref to throttle telemetry updates to once per second
   const lastTelemetryUpdateRef = useRef(0)
@@ -122,6 +137,20 @@ function CustomScripts({ user, onClosed }) {
   }, [])
 
   useEffect(() => {
+    const handleWsStatusUpdate = (e) => {
+      fetchCameras()
+    }
+    window.addEventListener('camera_status_update', handleWsStatusUpdate)
+    window.addEventListener('camera_registered', handleWsStatusUpdate)
+    window.addEventListener('camera_deleted', handleWsStatusUpdate)
+    return () => {
+      window.removeEventListener('camera_status_update', handleWsStatusUpdate)
+      window.removeEventListener('camera_registered', handleWsStatusUpdate)
+      window.removeEventListener('camera_deleted', handleWsStatusUpdate)
+    }
+  }, [])
+
+  useEffect(() => {
     return () => {
       if (onClosed) onClosed()
     }
@@ -131,7 +160,30 @@ function CustomScripts({ user, onClosed }) {
   useEffect(() => {
     const active = cameras.find(c => String(c.id) === String(selectedCam))
     if (active) {
-      setCameraStatus(active.status)
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'script'
+      if (isOccupied) {
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+        if (firstUnoccupied) {
+          setSelectedCam(String(firstUnoccupied.id))
+        } else {
+          setIsStreaming(false)
+          setIsDetecting(false)
+        }
+      } else {
+        setCameraStatus(active.status)
+        setIsStreaming(active.status === 'connected' && active.stream_owner === 'script')
+        setIsDetecting(active.detection_mode === 'custom')
+        if (active.detection_mode === 'custom' && active.target_filter) {
+          setSelectedScript(active.target_filter)
+        }
+      }
+    } else if (cameras.length > 0 && !selectedCam) {
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+      if (firstUnoccupied) {
+        setSelectedCam(String(firstUnoccupied.id))
+      } else {
+        setSelectedCam(String(cameras[0].id))
+      }
     }
   }, [selectedCam, cameras])
 
@@ -215,7 +267,14 @@ function CustomScripts({ user, onClosed }) {
       if (res.ok) {
         const data = await res.json()
         setCameras(data)
-        if (data.length > 0) setSelectedCam(data[0].id)
+        if (data.length > 0 && !selectedCam) {
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+          if (firstUnoccupied) {
+            setSelectedCam(String(firstUnoccupied.id))
+          } else {
+            setSelectedCam(String(data[0].id))
+          }
+        }
       }
     } catch (e) {
       console.error(e)
@@ -247,7 +306,7 @@ function CustomScripts({ user, onClosed }) {
   const handleStartStream = async () => {
     if (!selectedCam) return
     try {
-      const res = await fetch(`/api/cameras/${selectedCam}/start`, {
+      const res = await fetch(`/api/cameras/${selectedCam}/start?owner=script`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
@@ -347,6 +406,26 @@ function CustomScripts({ user, onClosed }) {
     }
   }
 
+  const handleFlipMobileCamera = async () => {
+    if (!selectedCam) return
+    try {
+      const res = await fetch(`/api/cameras/${selectedCam}/flip-mobile`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${user.token}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setLiveLogs(prev => [
+          { text: `[SYSTEM] Toggled mobile camera (front: ${data.front ? 'ON' : 'OFF'}). Status: ${data.status}`, time: new Date().toLocaleTimeString() },
+          ...prev
+        ])
+        setStreamKey(Date.now())
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
   const updateScriptParamsOnServer = async (scriptId, currentParams) => {
     try {
       await fetch(`/api/cameras/${selectedCam}/detection`, {
@@ -421,16 +500,16 @@ function CustomScripts({ user, onClosed }) {
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
               <select 
                 value={selectedCam} 
-                onChange={e => {
-                  setSelectedCam(e.target.value)
-                  setIsStreaming(false)
-                  setIsDetecting(false)
-                }} 
+                onChange={e => setSelectedCam(e.target.value)} 
                 style={{ padding: '8px' }}
               >
-                {cameras.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
+                {cameras.map(c => {
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'script';
+                  const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'human' ? 'Human' : c.stream_owner === 'object' ? 'Object CV' : c.stream_owner === 'mixture' ? 'Mixture' : 'Another Tab'})` : c.name;
+                  return (
+                    <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>
+                  );
+                })}
               </select>
               
               {!isStreaming ? (
@@ -538,11 +617,57 @@ function CustomScripts({ user, onClosed }) {
             boxShadow: '0 0 20px rgba(0, 242, 254, 0.05)'
           }}>
             {isStreaming ? (
-              <img 
-                src={`/api/cameras/${selectedCam}/stream?t=${streamKey}`} 
-                alt="Active Custom Script Stream Feed" 
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-              />
+              <>
+                <img 
+                  src={`/api/cameras/${selectedCam}/stream?t=${streamKey}`} 
+                  alt="Active Custom Script Stream Feed" 
+                  style={{ 
+                    width: '100%', 
+                    height: '100%', 
+                    objectFit: 'contain',
+                    transform: `scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1}) rotate(${rotation}deg)`,
+                    transition: 'transform 0.3s ease'
+                  }}
+                />
+                
+                {/* Float Controls Toolbar */}
+                <div style={{
+                  position: 'absolute',
+                  bottom: '15px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  background: 'rgba(7, 10, 19, 0.85)',
+                  backdropFilter: 'blur(10px)',
+                  border: '1px solid var(--border-glass)',
+                  borderRadius: '8px',
+                  padding: '6px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  zIndex: 5
+                }}>
+                  <button onClick={() => setFlipH(!flipH)} title="Flip Horizontally" style={{ background: 'none', border: 'none', color: flipH ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
+                  </button>
+                  <button onClick={() => setFlipV(!flipV)} title="Flip Vertically" style={{ background: 'none', border: 'none', color: flipV ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
+                  </button>
+                  <button onClick={() => setRotation(r => (r - 90 + 360) % 360)} title="Rotate Left" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                  </button>
+                  <button onClick={() => setRotation(r => (r + 90) % 360)} title="Rotate Right" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0 .57-8.38L8.9 1.52"/></svg>
+                  </button>
+                  {selectedCamObj && (selectedCamObj.source?.startsWith('http') || selectedCamObj.name?.toLowerCase().includes('mobile')) && (
+                    <button onClick={handleFlipMobileCamera} title="Flip Mobile Camera" style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <Smartphone size={16} />
+                    </button>
+                  )}
+                  <button onClick={() => setIsFullscreenMode(true)} title="Open Fullscreen" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <Maximize size={16} />
+                  </button>
+                </div>
+              </>
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <HelpCircle size={40} style={{ marginBottom: '10px', color: 'var(--text-muted)' }} />
@@ -871,6 +996,212 @@ function CustomScripts({ user, onClosed }) {
         </div>
 
       </div>
+
+      {isFullscreenMode && createPortal(
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          width: '100vw',
+          height: '100vh',
+          background: '#070a13',
+          zIndex: 99999,
+          display: 'flex',
+          flexDirection: 'row',
+          overflow: 'hidden',
+          color: '#fff',
+          fontFamily: 'Inter, sans-serif'
+        }}>
+          {/* Main Feed Section */}
+          <div style={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            position: 'relative',
+            height: '100%'
+          }}>
+            {/* Live Clock with Date in a Single Premium Box (Top Left Corner) */}
+            <div style={{
+              position: 'absolute',
+              top: '25px',
+              left: '25px',
+              background: 'rgba(7, 10, 19, 0.95)',
+              backdropFilter: 'blur(15px)',
+              border: '1px solid rgba(0, 242, 254, 0.35)',
+              padding: '12px 20px',
+              borderRadius: '10px',
+              zIndex: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6), 0 0 15px rgba(0, 242, 254, 0.1)',
+              minWidth: '170px'
+            }}>
+              <span style={{ 
+                fontSize: '2rem', 
+                fontWeight: 800, 
+                color: 'var(--primary)', 
+                fontFamily: 'monospace', 
+                letterSpacing: '1px',
+                lineHeight: 1.1,
+                textShadow: '0 0 8px rgba(0, 242, 254, 0.6)'
+              }}>
+                {liveTime}
+              </span>
+              <span style={{ 
+                fontSize: '0.7rem', 
+                color: '#fff', 
+                opacity: 0.8,
+                marginTop: '6px',
+                fontWeight: 600,
+                letterSpacing: '0.5px',
+                textTransform: 'uppercase'
+              }}>
+                {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+              </span>
+            </div>
+
+            {/* Live Telemetry Panel (Top Center) */}
+            <div style={{
+              position: 'absolute',
+              top: '25px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: '450px',
+              background: 'rgba(7, 10, 19, 0.85)',
+              backdropFilter: 'blur(10px)',
+              border: '1px solid var(--border-glass)',
+              padding: '15px 20px',
+              borderRadius: '12px',
+              zIndex: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              boxShadow: '0 4px 30px rgba(0,0,0,0.5)'
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 700, letterSpacing: '0.5px' }}>LIVE SCRIPT TELEMETRY SIGNAL</span>
+                <span style={{ color: 'var(--primary)', fontSize: '0.8rem', fontWeight: 'bold' }}>{activeScriptInfo.name}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', fontSize: '0.75rem', textAlign: 'center' }}>
+                <div>
+                  <div style={{ color: 'var(--text-muted)' }}>FPS</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: 'var(--success)' }}>{telemetry.fps}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)' }}>LATENCY</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{telemetry.latency} ms</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)' }}>THROUGHPUT</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{telemetry.throughput} kbps</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)' }}>QUALITY</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 'bold', color: 'var(--primary)' }}>{telemetry.quality}%</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Main Fullscreen Video Feed */}
+            <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000' }}>
+              <img 
+                src={`/api/cameras/${selectedCam}/stream?t=${streamKey}`} 
+                alt="Fullscreen Stream Feed" 
+                style={{ 
+                  maxWidth: '100%', 
+                  maxHeight: '100%', 
+                  objectFit: 'contain',
+                  transform: `scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1}) rotate(${rotation}deg)`,
+                  transition: 'transform 0.3s ease'
+                }} 
+              />
+            </div>
+
+            {/* Float Transformation Controls (Bottom Center) */}
+            <div style={{
+              position: 'absolute',
+              bottom: '25px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(7, 10, 19, 0.9)',
+              backdropFilter: 'blur(10px)',
+              border: '1px solid var(--border-glass)',
+              borderRadius: '8px',
+              padding: '8px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '16px',
+              zIndex: 10
+            }}>
+              <button onClick={() => setFlipH(!flipH)} title="Flip Horizontally" style={{ background: 'none', border: 'none', color: flipH ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
+              </button>
+              <button onClick={() => setFlipV(!flipV)} title="Flip Vertically" style={{ background: 'none', border: 'none', color: flipV ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
+              </button>
+              <button onClick={() => setRotation(r => (r - 90 + 360) % 360)} title="Rotate Left" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+              </button>
+              <button onClick={() => setRotation(r => (r + 90) % 360)} title="Rotate Right" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0 .57-8.38L8.9 1.52"/></svg>
+              </button>
+              {selectedCamObj && (selectedCamObj.source?.startsWith('http') || selectedCamObj.name?.toLowerCase().includes('mobile')) && (
+                <button onClick={handleFlipMobileCamera} title="Flip Mobile Camera" style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                  <Smartphone size={16} />
+                </button>
+              )}
+              <button onClick={() => setIsFullscreenMode(false)} style={{ background: 'var(--danger)', color: '#fff', border: 'none', borderRadius: '4px', padding: '4px 10px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}>
+                Exit Fullscreen
+              </button>
+            </div>
+
+          </div>
+
+          {/* Fullscreen Sidebar - Logs & Specs */}
+          <div style={{
+            width: '320px',
+            background: 'rgba(16, 22, 37, 0.95)',
+            borderLeft: '1px solid var(--border-glass)',
+            padding: '25px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '20px',
+            height: '100%'
+          }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, borderBottom: '1px solid var(--border-glass)', paddingBottom: '10px' }}>Active Logs Console</h3>
+            <div style={{
+              flex: 1,
+              background: 'rgba(0,0,0,0.3)',
+              borderRadius: '8px',
+              padding: '12px',
+              fontFamily: 'monospace',
+              fontSize: '0.75rem',
+              color: 'var(--success)',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px'
+            }}>
+              {liveLogs.length === 0 ? (
+                <span style={{ color: 'var(--text-muted)' }}>[SYSTEM] Awaiting logs...</span>
+              ) : (
+                liveLogs.map((log, idx) => (
+                  <div key={idx} style={{ display: 'flex', flexDirection: 'column' }}>
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>{log.time}</span>
+                    <span>{log.text}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '15px', borderRadius: '8px', border: '1px solid var(--border-glass)', fontSize: '0.8rem' }}>
+              <div style={{ fontWeight: 'bold', marginBottom: '5px', color: 'var(--primary)' }}>{activeScriptInfo.name}</div>
+              <div style={{ color: 'var(--text-muted)' }}>{activeScriptInfo.desc}</div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   )
 }

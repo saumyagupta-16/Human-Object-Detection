@@ -28,7 +28,21 @@ class DetectionConfig(BaseModel):
 
 @router.get("")
 def get_cameras(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return db.query(Camera).all()
+    cameras = db.query(Camera).all()
+    result = []
+    for c in cameras:
+        worker = camera_registry.get_worker(c.id)
+        result.append({
+            "id": c.id,
+            "name": c.name,
+            "type": c.type,
+            "source": c.source,
+            "status": c.status,
+            "detection_mode": worker.detection_mode if (worker and worker.is_running) else "none",
+            "target_filter": worker.target_filter if (worker and worker.is_running) else "all",
+            "stream_owner": getattr(worker, "stream_owner", "none") if (worker and worker.is_running) else "none"
+        })
+    return result
 
 @router.get("/custom-scripts")
 def get_custom_scripts(current_user: User = Depends(get_current_user)):
@@ -151,7 +165,7 @@ async def delete_camera(
     return {"message": "Camera deleted successfully"}
 
 @router.post("/{camera_id}/start")
-async def start_camera(camera_id: int, db: Session = Depends(get_db)):
+async def start_camera(camera_id: int, owner: str = "none", db: Session = Depends(get_db)):
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
         raise HTTPException(status_code=404, detail="Camera not found")
@@ -160,6 +174,7 @@ async def start_camera(camera_id: int, db: Session = Depends(get_db)):
     if not worker:
         worker = camera_registry.register_camera(camera.id, camera.name, camera.source, camera.type)
 
+    worker.stream_owner = owner
     worker.start()
 
     await manager.broadcast({
@@ -181,6 +196,54 @@ async def stop_camera(camera_id: int):
         "status": "disconnected"
     })
     return {"status": "stopped"}
+
+import urllib.parse
+import urllib.request
+
+mobile_cam_state = {}
+
+@router.post("/{camera_id}/flip-mobile")
+async def flip_mobile_camera(camera_id: int, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+        
+    if not camera.source.startswith("http"):
+        return {"status": "skipped", "message": "Not a mobile IP network stream"}
+        
+    parsed = urllib.parse.urlparse(camera.source)
+    base_url = f"{parsed.scheme}://{parsed.netloc}"
+    
+    current_front = mobile_cam_state.get(camera_id, False)
+    new_front = not current_front
+    mobile_cam_state[camera_id] = new_front
+    
+    success = False
+    error_msg = ""
+    
+    # Try IP Webcam toggle (first on, then off)
+    try:
+        val = "on" if new_front else "off"
+        url = f"{base_url}/settings/ffc?set={val}"
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=2.0) as response:
+            if response.status == 200:
+                success = True
+    except Exception as e:
+        error_msg = str(e)
+        
+    if not success:
+        # Try DroidCam toggle
+        try:
+            url = f"{base_url}/camera/toggle"
+            req = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(req, timeout=2.0) as response:
+                if response.status == 200:
+                    success = True
+        except Exception as e:
+            error_msg = str(e)
+            
+    return {"status": "ok" if success else "failed", "front": new_front, "error": error_msg}
 
 @router.post("/{camera_id}/detection")
 def set_detection(camera_id: int, config: DetectionConfig):

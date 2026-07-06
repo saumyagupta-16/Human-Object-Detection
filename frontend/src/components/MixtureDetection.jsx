@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Play, Square, UserCheck, ShieldAlert, Sparkles, Maximize, Image, HelpCircle } from 'lucide-react'
+import { Play, Square, UserCheck, ShieldAlert, Sparkles, Maximize, Image, HelpCircle, Smartphone } from 'lucide-react'
 
 function MixtureDetection({ user }) {
   const [cameras, setCameras] = useState([])
@@ -41,9 +41,78 @@ function MixtureDetection({ user }) {
 
   const [liveTime, setLiveTime] = useState(new Date().toLocaleTimeString())
 
+  const [flipH, setFlipH] = useState(false)
+  const [flipV, setFlipV] = useState(false)
+  const [rotation, setRotation] = useState(0)
+
+  useEffect(() => {
+    const active = cameras.find(c => String(c.id) === String(selectedCam))
+    if (active) {
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'mixture'
+      if (isOccupied) {
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+        if (firstUnoccupied) {
+          setSelectedCam(String(firstUnoccupied.id))
+        } else {
+          setIsStreaming(false)
+          setIsDetecting(false)
+        }
+      } else {
+        setIsStreaming(active.status === 'connected' && active.stream_owner === 'mixture')
+        setIsDetecting(active.detection_mode === 'mixture')
+        if (active.detection_mode === 'mixture' && active.target_filter) {
+          const filters = active.target_filter.split(',')
+          const updated = {
+            human: filters.includes('human'),
+            circle: filters.includes('circle'),
+            square: filters.includes('square'),
+            rectangle: filters.includes('rectangle'),
+            triangle: filters.includes('triangle'),
+            pentagon: filters.includes('pentagon'),
+            cube: filters.includes('cube')
+          }
+          setActiveIndicators(updated)
+        }
+      }
+    } else if (cameras.length > 0 && !selectedCam) {
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+      if (firstUnoccupied) {
+        setSelectedCam(String(firstUnoccupied.id))
+      } else {
+        setSelectedCam(String(cameras[0].id))
+      }
+    }
+  }, [selectedCam, cameras])
+
+  const handleFlipMobileCamera = async () => {
+    if (!selectedCam) return
+    try {
+      await fetch(`/api/cameras/${selectedCam}/flip-mobile`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${user.token}` }
+      })
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
   useEffect(() => {
     fetchCameras()
     fetchLogs()
+  }, [])
+
+  useEffect(() => {
+    const handleWsStatusUpdate = (e) => {
+      fetchCameras()
+    }
+    window.addEventListener('camera_status_update', handleWsStatusUpdate)
+    window.addEventListener('camera_registered', handleWsStatusUpdate)
+    window.addEventListener('camera_deleted', handleWsStatusUpdate)
+    return () => {
+      window.removeEventListener('camera_status_update', handleWsStatusUpdate)
+      window.removeEventListener('camera_registered', handleWsStatusUpdate)
+      window.removeEventListener('camera_deleted', handleWsStatusUpdate)
+    }
   }, [])
 
   const fetchCameras = async () => {
@@ -54,7 +123,14 @@ function MixtureDetection({ user }) {
       if (res.ok) {
         const data = await res.json()
         setCameras(data)
-        if (data.length > 0) setSelectedCam(data[0].id)
+        if (data.length > 0 && !selectedCam) {
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+          if (firstUnoccupied) {
+            setSelectedCam(String(firstUnoccupied.id))
+          } else {
+            setSelectedCam(String(data[0].id))
+          }
+        }
       }
     } catch (e) {
       console.error(e)
@@ -78,7 +154,7 @@ function MixtureDetection({ user }) {
   const handleStartStream = async () => {
     if (!selectedCam) return
     try {
-      const res = await fetch(`/api/cameras/${selectedCam}/start`, {
+      const res = await fetch(`/api/cameras/${selectedCam}/start?owner=mixture`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
@@ -238,10 +314,14 @@ function MixtureDetection({ user }) {
           <div style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Active Workstation Feed</label>
-              <select value={selectedCam} onChange={e => { setSelectedCam(e.target.value); handleStopStream(); }}>
-                {cameras.map(cam => (
-                  <option key={cam.id} value={cam.id}>{cam.name} ({cam.type.toUpperCase()})</option>
-                ))}
+              <select value={selectedCam} onChange={e => setSelectedCam(e.target.value)}>
+                {cameras.map(c => {
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'mixture';
+                  const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'human' ? 'Human' : c.stream_owner === 'object' ? 'Object CV' : c.stream_owner === 'script' ? 'Custom Script' : 'Another Tab'})` : `${c.name} (${c.type.toUpperCase()})`;
+                  return (
+                    <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>
+                  );
+                })}
               </select>
             </div>
 
@@ -382,11 +462,57 @@ function MixtureDetection({ user }) {
             position: 'relative'
           }}>
             {isStreaming ? (
-              <img 
-                src={`/api/cameras/${selectedCam}/stream?t=${Date.now()}`} 
-                alt="Active Dual Camera Feed" 
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-              />
+              <>
+                <img 
+                  src={`/api/cameras/${selectedCam}/stream?t=${Date.now()}`} 
+                  alt="Active Dual Camera Feed" 
+                  style={{ 
+                    width: '100%', 
+                    height: '100%', 
+                    objectFit: 'contain',
+                    transform: `scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1}) rotate(${rotation}deg)`,
+                    transition: 'transform 0.3s ease'
+                  }}
+                />
+                
+                {/* Float Controls Toolbar */}
+                <div style={{
+                  position: 'absolute',
+                  bottom: '15px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  background: 'rgba(7, 10, 19, 0.85)',
+                  backdropFilter: 'blur(10px)',
+                  border: '1px solid var(--border-glass)',
+                  borderRadius: '8px',
+                  padding: '6px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  zIndex: 5
+                }}>
+                  <button onClick={() => setFlipH(!flipH)} title="Flip Horizontally" style={{ background: 'none', border: 'none', color: flipH ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
+                  </button>
+                  <button onClick={() => setFlipV(!flipV)} title="Flip Vertically" style={{ background: 'none', border: 'none', color: flipV ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
+                  </button>
+                  <button onClick={() => setRotation(r => (r - 90 + 360) % 360)} title="Rotate Left" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                  </button>
+                  <button onClick={() => setRotation(r => (r + 90) % 360)} title="Rotate Right" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0 .57-8.38L8.9 1.52"/></svg>
+                  </button>
+                  {currentCameraObj && (currentCameraObj.source?.startsWith('http') || currentCameraObj.name?.toLowerCase().includes('mobile')) && (
+                    <button onClick={handleFlipMobileCamera} title="Flip Mobile Camera" style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <Smartphone size={16} />
+                    </button>
+                  )}
+                  <button onClick={() => setIsFullscreenMode(true)} title="Open Fullscreen" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <Maximize size={16} />
+                  </button>
+                </div>
+              </>
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <ShieldAlert size={40} style={{ marginBottom: '10px', color: 'var(--text-muted)' }} />
@@ -796,12 +922,62 @@ function MixtureDetection({ user }) {
             </div>
 
             {/* Video Feed viewport */}
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000' }}>
-              <img 
-                src={`/api/cameras/${selectedCam}/stream?t=${Date.now()}`}
-                alt="Fullscreen Feed" 
-                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-              />
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#000', position: 'relative' }}>
+              {isStreaming ? (
+                <>
+                  <img 
+                    src={`/api/cameras/${selectedCam}/stream?t=${Date.now()}`}
+                    alt="Fullscreen Feed" 
+                    style={{ 
+                      maxWidth: '100%', 
+                      maxHeight: '100%', 
+                      objectFit: 'contain',
+                      transform: `scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1}) rotate(${rotation}deg)`,
+                      transition: 'transform 0.3s ease'
+                    }}
+                  />
+                  
+                  {/* Float Controls Toolbar */}
+                  <div style={{
+                    position: 'absolute',
+                    bottom: '25px',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    background: 'rgba(7, 10, 19, 0.85)',
+                    backdropFilter: 'blur(10px)',
+                    border: '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                    padding: '6px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    zIndex: 10
+                  }}>
+                    <button onClick={() => setFlipH(!flipH)} title="Flip Horizontally" style={{ background: 'none', border: 'none', color: flipH ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
+                    </button>
+                    <button onClick={() => setFlipV(!flipV)} title="Flip Vertically" style={{ background: 'none', border: 'none', color: flipV ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/></svg>
+                    </button>
+                    <button onClick={() => setRotation(r => (r - 90 + 360) % 360)} title="Rotate Left" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                    </button>
+                    <button onClick={() => setRotation(r => (r + 90) % 360)} title="Rotate Right" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0 .57-8.38L8.9 1.52"/></svg>
+                    </button>
+                    {currentCameraObj && (currentCameraObj.source?.startsWith('http') || currentCameraObj.name?.toLowerCase().includes('mobile')) && (
+                      <button onClick={handleFlipMobileCamera} title="Flip Mobile Camera" style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                        <Smartphone size={16} />
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <ShieldAlert size={60} style={{ marginBottom: '15px' }} />
+                  <p>Stream not active. Exit mode to restart stream.</p>
+                </div>
+              )}
             </div>
 
             {/* Close / Action controls bar at the bottom */}

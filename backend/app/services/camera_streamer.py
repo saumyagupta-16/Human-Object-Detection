@@ -45,6 +45,7 @@ class ThreadedCameraWorker:
         self.detection_enabled = False
         self.detection_mode = "none"  # 'human', 'shape', 'orb'
         self.target_filter = "all"
+        self.stream_owner = "none"
         
         # Cooldown management
         self.last_detection_time = 0

@@ -8,26 +8,60 @@ from app.routers.auth import get_current_user
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
+from datetime import datetime, date as dt_date, time
+
+def get_date_bounds(date_str: str):
+    if not date_str:
+        return None, None
+    try:
+        d = datetime.strptime(date_str, "%Y-%m-%d").date()
+        start = datetime.combine(d, time.min)
+        end = datetime.combine(d, time.max)
+        return start, end
+    except ValueError:
+        return None, None
+
 @router.get("/dashboard")
-def get_dashboard_stats(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def get_dashboard_stats(
+    stats_date: str = None,
+    chart_date: str = None,
+    db: Session = Depends(get_db), 
+    current_user: User = Depends(get_current_user)
+):
     # Total cameras count
     total_cameras = db.query(Camera).count()
     active_cameras = db.query(Camera).filter(Camera.status == "connected").count()
     
     # Total detections
-    total_detections = db.query(DetectionLog).count()
-    human_detections = db.query(DetectionLog).filter(DetectionLog.detection_type == "human").count()
-    shape_detections = db.query(DetectionLog).filter(DetectionLog.detection_type == "shape").count()
+    total_q = db.query(DetectionLog)
+    human_q = db.query(DetectionLog).filter(DetectionLog.detection_type == "human")
+    shape_q = db.query(DetectionLog).filter(DetectionLog.detection_type == "shape")
+    
+    if stats_date:
+        start, end = get_date_bounds(stats_date)
+        if start and end:
+            total_q = total_q.filter(DetectionLog.timestamp >= start, DetectionLog.timestamp <= end)
+            human_q = human_q.filter(DetectionLog.timestamp >= start, DetectionLog.timestamp <= end)
+            shape_q = shape_q.filter(DetectionLog.timestamp >= start, DetectionLog.timestamp <= end)
+
+    total_detections = total_q.count()
+    human_detections = human_q.count()
+    shape_detections = shape_q.count()
     
     # Task list
     tasks = db.query(SystemTask).order_by(SystemTask.started_at.desc()).all()
     
-    # Let's aggregate historical detections for charts (last 7 days or hourly for demo)
-    # We can group by classification
-    log_types = db.query(
+    # Let's aggregate historical detections for charts
+    chart_q = db.query(
         DetectionLog.appearance_type, 
         func.count(DetectionLog.id)
-    ).group_by(DetectionLog.appearance_type).all()
+    )
+    if chart_date:
+        start, end = get_date_bounds(chart_date)
+        if start and end:
+            chart_q = chart_q.filter(DetectionLog.timestamp >= start, DetectionLog.timestamp <= end)
+            
+    log_types = chart_q.group_by(DetectionLog.appearance_type).all()
     
     distribution = {t[0]: t[1] for t in log_types}
     

@@ -53,14 +53,26 @@ function App() {
 
   // Disconnected camera warnings
   const [disconnectAlerts, setDisconnectAlerts] = useState([])
+  const [toasts, setToasts] = useState([])
+  const [isNotificationPanelOpen, setIsNotificationPanelOpen] = useState(false)
+
+  const showToast = (message, type) => {
+    const id = Date.now() + Math.random()
+    setToasts(prev => [...prev, { id, message, type, timestamp: new Date() }])
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id))
+    }, 5000)
+  }
 
   useEffect(() => {
     const handleCustomScriptAlert = (e) => {
       const alertItem = {
         id: Date.now(),
-        message: e.detail.message
+        message: e.detail.message,
+        timestamp: new Date().toISOString()
       }
       setDisconnectAlerts(prev => [alertItem, ...prev])
+      showToast(`[SYSTEM FAULT] ${e.detail.message}`, 'fault')
     }
     window.addEventListener('custom_script_alert', handleCustomScriptAlert)
     return () => {
@@ -103,6 +115,7 @@ function App() {
           }
           
           setNotifications(prev => [msg, ...prev].slice(0, 20))
+          showToast(`[ALERT] ${msg.camera_name}: Detected ${msg.details} (${msg.count} match)`, 'detection')
           
           // Dispatch custom event for components to listen to
           const customEvent = new CustomEvent('detection', { detail: msg })
@@ -149,9 +162,11 @@ function App() {
               const camName = camObj ? camObj.name : `Camera #${msg.camera_id}`
               const alertItem = {
                 id: Date.now(),
-                message: `WORKSTATION ALERT: ${camName} got disconnected.`
+                message: `WORKSTATION ALERT: ${camName} got disconnected.`,
+                timestamp: new Date().toISOString()
               }
               setDisconnectAlerts(prev => [alertItem, ...prev])
+              showToast(`[SYSTEM FAULT] WORKSTATION ALERT: ${camName} got disconnected.`, 'fault')
             }
           }
         }
@@ -192,10 +207,17 @@ function App() {
     }
   }, [user])
 
-  const fetchStats = async () => {
+  const fetchStats = async (statsDate = null, chartDate = null) => {
     if (!user) return
     try {
-      const res = await authFetch('/api/analytics/dashboard')
+      let url = '/api/analytics/dashboard'
+      const params = []
+      if (statsDate) params.push(`stats_date=${statsDate}`)
+      if (chartDate) params.push(`chart_date=${chartDate}`)
+      if (params.length > 0) {
+        url += `?${params.join('&')}`
+      }
+      const res = await authFetch(url)
       if (res && res.ok) {
         const data = await res.json()
         setDashboardStats(data)
@@ -361,69 +383,184 @@ function App() {
 
       {/* Main Content Area */}
       <div className="main-content">
-        {/* Hacker Style Red Disconnect Banner */}
-        {disconnectAlerts.map(alert => (
-          <div key={alert.id} className="animate-fade-in" style={{
-            background: 'rgba(7, 10, 19, 0.95)',
-            border: '2px solid var(--danger)',
-            boxShadow: '0 0 20px rgba(255, 8, 68, 0.4), inset 0 0 10px rgba(255, 8, 68, 0.2)',
-            borderRadius: '8px',
-            padding: '16px 20px',
-            marginBottom: '20px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontFamily: 'monospace'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: 'var(--danger)', animation: 'pulse-glow 1s infinite' }}></span>
-              <span style={{ color: 'var(--danger)', fontWeight: 800, fontSize: '0.9rem', letterSpacing: '1px' }}>
-                [SYSTEM FAULT] {alert.message}
+        {/* Main Content Header containing View All Notifications */}
+        <div className="main-content-header">
+          <button 
+            onClick={() => setIsNotificationPanelOpen(true)}
+            className="glass-panel"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 16px',
+              border: '1px solid var(--border-glass)',
+              borderRadius: '10px',
+              color: '#fff',
+              cursor: 'pointer',
+              fontWeight: 500,
+              fontSize: '0.85rem',
+              background: 'rgba(255, 255, 255, 0.02)'
+            }}
+          >
+            <Bell size={16} style={{ color: 'var(--primary)' }} />
+            <span>Notifications</span>
+            {(disconnectAlerts.length + notifications.length) > 0 && (
+              <span className="notification-badge">
+                {disconnectAlerts.length + notifications.length}
               </span>
-            </div>
-            <button 
-              onClick={() => setDisconnectAlerts(prev => prev.filter(a => a.id !== alert.id))}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--danger)',
-                cursor: 'pointer',
-                fontSize: '1.2rem',
-                fontWeight: 'bold',
-                padding: '0 8px'
-              }}
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+            )}
+          </button>
+        </div>
 
-        {/* Real-time Toast Alerts Header */}
-        {notifications.length > 0 && (
-          <div className="glass-panel animate-fade-in" style={{ display: 'flex', alignItems: 'center', gap: '15px', padding: '12px 20px', marginBottom: '25px', borderColor: 'var(--primary)', background: 'rgba(0, 242, 254, 0.05)', position: 'relative' }}>
-            <Bell size={20} className="glow-active" style={{ color: 'var(--primary)', borderRadius: '50%' }} />
-            <div style={{ flex: 1 }}>
-              <span style={{ fontWeight: 600, color: '#fff' }}>[ALERT] {notifications[0].camera_name}:</span> Detected {notifications[0].details} ({notifications[0].count} match)
+        {/* Toast Popups Overlay Container */}
+        <div className="toast-container">
+          {toasts.map(toast => (
+            <div key={toast.id} className="toast-item glass-panel" style={{
+              background: toast.type === 'fault' ? 'rgba(7, 10, 19, 0.98)' : 'rgba(0, 242, 254, 0.08)',
+              border: toast.type === 'fault' ? '2px solid var(--danger)' : '1px solid var(--primary)',
+              boxShadow: toast.type === 'fault' ? '0 0 15px rgba(255, 8, 68, 0.3)' : '0 0 15px rgba(0, 242, 254, 0.2)',
+              borderRadius: '8px',
+              padding: '12px 18px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              color: '#fff',
+              fontFamily: toast.type === 'fault' ? 'monospace' : 'inherit'
+            }}>
+              {toast.type === 'fault' ? (
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--danger)', display: 'inline-block' }}></span>
+              ) : (
+                <Bell size={16} style={{ color: 'var(--primary)' }} />
+              )}
+              <span style={{ fontSize: '0.85rem' }}>{toast.message}</span>
             </div>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginRight: '25px' }}>{new Date(notifications[0].timestamp).toLocaleTimeString()}</span>
-            <button 
-              onClick={() => setNotifications([])} 
-              style={{
-                position: 'absolute',
-                right: '12px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                background: 'none',
-                border: 'none',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-                fontSize: '1rem'
-              }}
-            >
-              ✕
-            </button>
-          </div>
+          ))}
+        </div>
+
+        {/* Overlay Backdrop for Drawer */}
+        {isNotificationPanelOpen && (
+          <div className="drawer-overlay" onClick={() => setIsNotificationPanelOpen(false)}></div>
         )}
+
+        {/* Notification Sliding Panel */}
+        <div className={`notification-drawer ${isNotificationPanelOpen ? 'open' : ''}`}>
+          <div className="notification-drawer-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Bell size={20} style={{ color: 'var(--primary)' }} />
+              <h3 style={{ fontSize: '1.2rem', fontWeight: 700 }}>Notifications</h3>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {(disconnectAlerts.length > 0 || notifications.length > 0) && (
+                <button 
+                  onClick={() => {
+                    setDisconnectAlerts([]);
+                    setNotifications([]);
+                  }}
+                  className="gradient-btn"
+                  style={{
+                    padding: '6px 12px',
+                    fontSize: '0.8rem',
+                    background: 'rgba(255, 8, 68, 0.1)',
+                    color: 'var(--danger)',
+                    border: '1px solid rgba(255, 8, 68, 0.2)',
+                    boxShadow: 'none',
+                  }}
+                >
+                  Clear All
+                </button>
+              )}
+              <button 
+                onClick={() => setIsNotificationPanelOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          <div className="notification-drawer-content">
+            {disconnectAlerts.length === 0 && notifications.length === 0 ? (
+              <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '40px', fontSize: '0.9rem' }}>
+                No notifications or system logs.
+              </div>
+            ) : (
+              [
+                ...disconnectAlerts.map(alert => ({
+                  id: alert.id,
+                  type: 'fault',
+                  message: alert.message,
+                  timestamp: alert.timestamp || new Date().toISOString()
+                })),
+                ...notifications.map((n, idx) => ({
+                  id: n.id || n.timestamp || `det-${idx}`,
+                  type: 'detection',
+                  message: `${n.camera_name}: Detected ${n.details} (${n.count} match)`,
+                  timestamp: n.timestamp || new Date().toISOString()
+                }))
+              ]
+              .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+              .map(item => (
+                <div 
+                  key={item.id} 
+                  style={{
+                    background: 'rgba(255, 255, 255, 0.02)',
+                    border: item.type === 'fault' ? '1px solid rgba(255, 8, 68, 0.25)' : '1px solid rgba(0, 242, 254, 0.15)',
+                    borderRadius: '10px',
+                    padding: '12px 14px',
+                    position: 'relative',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ 
+                      width: '6px', 
+                      height: '6px', 
+                      borderRadius: '50%', 
+                      background: item.type === 'fault' ? 'var(--danger)' : 'var(--primary)' 
+                    }}></span>
+                    <span style={{ 
+                      fontSize: '0.7rem', 
+                      fontWeight: 800, 
+                      color: item.type === 'fault' ? 'var(--danger)' : 'var(--primary)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.5px'
+                    }}>
+                      {item.type === 'fault' ? '[SYSTEM FAULT]' : '[ALERT]'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', color: '#e2e8f0', lineHeight: 1.4 }}>
+                    {item.message}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      {new Date(item.timestamp).toLocaleTimeString()}
+                    </span>
+                    <button 
+                      onClick={() => {
+                        if (item.type === 'fault') {
+                          setDisconnectAlerts(prev => prev.filter(a => a.id !== item.id));
+                        } else {
+                          setNotifications(prev => prev.filter((n, idx) => (n.id || n.timestamp || `det-${idx}`) !== item.id));
+                        }
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem',
+                        padding: '2px 6px'
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
 
         <div style={{ display: activeTab === 'home' ? 'block' : 'none' }}>
           <DashboardHome user={user} stats={dashboardStats} fetchStats={fetchStats} />
