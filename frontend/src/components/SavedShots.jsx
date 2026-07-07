@@ -10,6 +10,8 @@ function SavedShots({ user, active }) {
 
   // Selection states for batch deletions
   const [selectedLogIds, setSelectedLogIds] = useState([])
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
 
   useEffect(() => {
     fetchLogs()
@@ -43,10 +45,35 @@ function SavedShots({ user, active }) {
     }
   }
 
+  const parseLocalDate = (dateStr) => {
+    if (!dateStr) return null
+    const [year, month, day] = dateStr.split('-').map(Number)
+    return new Date(year, month - 1, day)
+  }
+
   // Filter logs based on selection
   const filteredLogs = logs.filter(log => {
-    if (filterType === 'all') return true
-    return log.detection_type === filterType
+    if (filterType !== 'all' && log.detection_type !== filterType) return false
+
+    if (startDate) {
+      const logDate = new Date(log.timestamp)
+      const startLimit = parseLocalDate(startDate)
+      if (startLimit) {
+        startLimit.setHours(0, 0, 0, 0)
+        if (logDate < startLimit) return false
+      }
+    }
+
+    if (endDate) {
+      const logDate = new Date(log.timestamp)
+      const endLimit = parseLocalDate(endDate)
+      if (endLimit) {
+        endLimit.setHours(23, 59, 59, 999)
+        if (logDate > endLimit) return false
+      }
+    }
+
+    return true
   })
 
   // Delete handler (specific or batch)
@@ -115,6 +142,65 @@ function SavedShots({ user, active }) {
               <option value="human">Humans Only</option>
               <option value="shape">Objects / Shapes Only</option>
             </select>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Calendar size={18} style={{ color: 'var(--primary)' }} />
+            <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Date Range:</span>
+            <input 
+              type="date" 
+              value={startDate}
+              onChange={e => {
+                setStartDate(e.target.value)
+                setSelectedLogIds([])
+              }}
+              style={{ 
+                padding: '8px 12px', 
+                background: 'rgba(255,255,255,0.03)', 
+                border: '1px solid var(--border-glass)', 
+                borderRadius: '6px', 
+                color: '#fff',
+                fontSize: '0.85rem'
+              }}
+            />
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>to</span>
+            <input 
+              type="date" 
+              value={endDate}
+              onChange={e => {
+                setEndDate(e.target.value)
+                setSelectedLogIds([])
+              }}
+              style={{ 
+                padding: '8px 12px', 
+                background: 'rgba(255,255,255,0.03)', 
+                border: '1px solid var(--border-glass)', 
+                borderRadius: '6px', 
+                color: '#fff',
+                fontSize: '0.85rem'
+              }}
+            />
+            {(startDate || endDate) && (
+              <button
+                onClick={() => {
+                  setStartDate('')
+                  setEndDate('')
+                  setSelectedLogIds([])
+                }}
+                style={{
+                  background: 'rgba(255, 8, 68, 0.1)',
+                  border: '1px solid rgba(255, 8, 68, 0.3)',
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  color: 'var(--danger)',
+                  cursor: 'pointer',
+                  fontSize: '0.8rem',
+                  fontWeight: 600
+                }}
+              >
+                Clear Dates
+              </button>
+            )}
           </div>
 
           {/* Selector delete controls */}
