@@ -30,9 +30,9 @@ jobs:
           # Use local venv python to import crucial modules to verify installation success
           # Windows path uses .venv/Scripts/python, Linux uses .venv/bin/python
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            .venv/Scripts/python -c "import fastapi, cv2, numpy, sqlalchemy; print('x64 Windows Dependency Import Verified!')"
+            .venv/Scripts/python -c "import fastapi, cv2, numpy, sqlalchemy; from python_detection.tire_detector import TireDetector; print('x64 Windows Dependency Import Verified!')"
           else
-            .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; print('x64 Linux Dependency Import Verified!')"
+            .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; from python_detection.tire_detector import TireDetector; print('x64 Linux Dependency Import Verified!')"
           fi
         shell: bash
 
@@ -53,4 +53,4 @@ jobs:
 
       - name: Verify Python Backend Dependency Import
         run: |
-          .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; print('ARM64 macOS Dependency Import Verified!')"
+          .venv/bin/python -c "import fastapi, cv2, numpy, sqlalchemy; from python_detection.tire_detector import TireDetector; print('ARM64 macOS Dependency Import Verified!')"

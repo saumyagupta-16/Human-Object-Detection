@@ -23,8 +23,11 @@ class CameraCreate(BaseModel):
     source: str
 
 class DetectionConfig(BaseModel):
-    mode: str  # human, shape, none
-    target: str  # e.g., 'all', 'circle', 'full_body'
+    mode: str  # human, shape, tire, none
+    target: str  # e.g., 'all', 'circle', 'full_body', 'vertical', 'horizontal'
+    ppe_enabled: bool = False
+    geofence_enabled: bool = False
+    reid_enabled: bool = False
 
 @router.get("")
 def get_cameras(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -102,23 +105,45 @@ async def scan_webcams(current_user: User = Depends(get_current_user)):
     devices = await loop.run_in_executor(_scan_executor, _do_scan)
     return devices
 
+def extract_and_normalize_url(source: str) -> str:
+    import re
+    from urllib.parse import urlparse, urlunparse
+    source_str = source.strip()
+    # Find HTTP/HTTPS URL within the source string (handles parenthetical comments/IPv4 labels)
+    url_match = re.search(r'(https?://[^\s\)]+)', source_str)
+    if url_match:
+        url = url_match.group(1)
+        try:
+            parsed = urlparse(url)
+            # If there's no path, or just a slash, append /video for standard IP webcam feeds
+            if not parsed.path or parsed.path == "/":
+                new_path = "/video"
+                url = urlunparse((parsed.scheme, parsed.netloc, new_path, parsed.params, parsed.query, parsed.fragment))
+            return url
+        except Exception:
+            return url
+    return source_str
+
 @router.post("")
 async def create_camera(
     camera_data: CameraCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(["Admin", "Engineer"]))
+    current_user: User = Depends(require_role(["Admin", "Engineer", "Operator"]))
 ):
     # Validate USB source is a valid integer index
+    source_val = camera_data.source.strip()
     if camera_data.type == "usb":
         try:
-            int(camera_data.source)
+            int(source_val)
         except ValueError:
             raise HTTPException(status_code=400, detail="USB source must be a numeric index (e.g. 0, 1, 2)")
+    else:
+        source_val = extract_and_normalize_url(source_val)
 
     camera = Camera(
         name=camera_data.name,
         type=camera_data.type,
-        source=camera_data.source,
+        source=source_val,
         status="disconnected"
     )
     db.add(camera)
@@ -143,7 +168,7 @@ async def create_camera(
 async def delete_camera(
     camera_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role(["Admin"]))
+    current_user: User = Depends(require_role(["Admin", "Engineer", "Operator"]))
 ):
     camera = db.query(Camera).filter(Camera.id == camera_id).first()
     if not camera:
@@ -255,8 +280,18 @@ def set_detection(camera_id: int, config: DetectionConfig):
         worker.disable_detection()
     else:
         worker.enable_detection(config.mode, config.target)
+        worker.ppe_enabled = config.ppe_enabled
+        worker.geofence_enabled = config.geofence_enabled
+        worker.reid_enabled = config.reid_enabled
 
-    return {"status": "configured", "detection": config.mode, "target": config.target}
+    return {
+        "status": "configured",
+        "detection": config.mode,
+        "target": config.target,
+        "ppe_enabled": config.ppe_enabled,
+        "geofence_enabled": config.geofence_enabled,
+        "reid_enabled": config.reid_enabled
+    }
 
 # MJPEG Stream generator
 def generate_mjpeg_stream(worker):
@@ -319,4 +354,33 @@ def take_snapshot(camera_id: int):
     from app.services.async_storage import submit_save_task
     submit_save_task(worker.camera_id, worker.name, "snapshot", ["manual_snapshot"], frame)
     return {"status": "saved"}
+
+class GeofenceConfig(BaseModel):
+    exclusion_zones: str
+
+@router.get("/{camera_id}/geofence")
+def get_geofence(camera_id: int, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    return {"exclusion_zones": camera.exclusion_zones}
+
+@router.post("/{camera_id}/geofence")
+def update_geofence(camera_id: int, config: GeofenceConfig, db: Session = Depends(get_db)):
+    camera = db.query(Camera).filter(Camera.id == camera_id).first()
+    if not camera:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    
+    camera.exclusion_zones = config.exclusion_zones
+    db.commit()
+    
+    worker = camera_registry.get_worker(camera_id)
+    if worker:
+        import json
+        try:
+            worker.exclusion_zones = json.loads(config.exclusion_zones)
+        except Exception:
+            worker.exclusion_zones = []
+            
+    return {"status": "updated", "exclusion_zones": config.exclusion_zones}
 

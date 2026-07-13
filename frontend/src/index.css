@@ -310,3 +310,8 @@ input:focus, select:focus {
   z-index: 999;
 }
 
+.grid-2col {
+  display: grid;
+}
+
+

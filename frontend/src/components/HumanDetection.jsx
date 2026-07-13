@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Play, Square, UserCheck, ShieldAlert, Sparkles, Maximize, Image, Smartphone } from 'lucide-react'
 
 function HumanDetection({ user }) {
-  const [cameras, setCameras] = useState([])
   const [selectedCam, setSelectedCam] = useState('')
+  const [cameras, setCameras] = useState([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [detectionType, setDetectionType] = useState('all') // all, full_body, half_body
   const [isDetecting, setIsDetecting] = useState(false)
@@ -23,12 +23,22 @@ function HumanDetection({ user }) {
   const [flipV, setFlipV] = useState(false)
   const [rotation, setRotation] = useState(0)
 
+  const [isDrawingMode, setIsDrawingMode] = useState(false)
+  const [currentPolygon, setCurrentPolygon] = useState([])
+  const [savedPolygons, setSavedPolygons] = useState([])
+  const [isBreached, setIsBreached] = useState(false)
+  const [lastBreachTime, setLastBreachTime] = useState(null)
+
+  const [ppeActive, setPpeActive] = useState(false)
+  const [geofenceActive, setGeofenceActive] = useState(false)
+  const [reidActive, setReidActive] = useState(false)
+
   useEffect(() => {
     const active = cameras.find(c => String(c.id) === String(selectedCam))
     if (active) {
-      const isOccupied = active.status === 'connected' && active.stream_owner !== 'human'
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'none' && active.stream_owner !== 'human'
       if (isOccupied) {
-        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'human'))
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'human'))
         if (firstUnoccupied) {
           setSelectedCam(String(firstUnoccupied.id))
         } else {
@@ -43,7 +53,7 @@ function HumanDetection({ user }) {
         }
       }
     } else if (cameras.length > 0 && !selectedCam) {
-      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'human'))
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'human'))
       if (firstUnoccupied) {
         setSelectedCam(String(firstUnoccupied.id))
       } else {
@@ -59,6 +69,83 @@ function HumanDetection({ user }) {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    if (selectedCam) {
+      fetchGeofence()
+    }
+  }, [selectedCam])
+
+  const fetchGeofence = async () => {
+    try {
+      const res = await fetch(`/api/cameras/${selectedCam}/geofence`, {
+        headers: { 'Authorization': `Bearer ${user.token}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.exclusion_zones) {
+          setSavedPolygons(JSON.parse(data.exclusion_zones))
+        } else {
+          setSavedPolygons([])
+        }
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  const handleCanvasClick = (e) => {
+    if (!isDrawingMode) return
+    const rect = e.target.getBoundingClientRect()
+    const x = (e.clientX - rect.left) / rect.width
+    const y = (e.clientY - rect.top) / rect.height
+    setCurrentPolygon(prev => [...prev, [x, y]])
+  }
+
+  const handleSavePolygon = async () => {
+    if (currentPolygon.length < 3) {
+      alert("Exclusion zones must have at least 3 points to form a polygon.")
+      return
+    }
+    const newPolygons = [...savedPolygons, currentPolygon]
+    try {
+      const res = await fetch(`/api/cameras/${selectedCam}/geofence`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${user.token}`
+        },
+        body: JSON.stringify({ exclusion_zones: JSON.stringify(newPolygons) })
+      })
+      if (res.ok) {
+        setSavedPolygons(newPolygons)
+        setCurrentPolygon([])
+        setIsDrawingMode(false)
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  const handleClearPolygons = async () => {
+    try {
+      const res = await fetch(`/api/cameras/${selectedCam}/geofence`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${user.token}`
+        },
+        body: JSON.stringify({ exclusion_zones: JSON.stringify([]) })
+      })
+      if (res.ok) {
+        setSavedPolygons([])
+        setCurrentPolygon([])
+        setIsDrawingMode(false)
+      }
     } catch (e) {
       console.error(e)
     }
@@ -92,7 +179,7 @@ function HumanDetection({ user }) {
         const data = await res.json()
         setCameras(data)
         if (data.length > 0 && !selectedCam) {
-          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'human'))
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'human'))
           if (firstUnoccupied) {
             setSelectedCam(String(firstUnoccupied.id))
           } else {
@@ -161,7 +248,13 @@ function HumanDetection({ user }) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${user.token}`
         },
-        body: JSON.stringify({ mode, target })
+        body: JSON.stringify({ 
+          mode, 
+          target,
+          ppe_enabled: ppeActive,
+          geofence_enabled: geofenceActive,
+          reid_enabled: reidActive
+        })
       })
       if (res.ok) {
         setIsDetecting(start)
@@ -172,6 +265,12 @@ function HumanDetection({ user }) {
     }
   }
 
+  useEffect(() => {
+    if (isDetecting && isStreaming) {
+      handleToggleDetection(true)
+    }
+  }, [ppeActive, geofenceActive, reidActive])
+
   // Reload history logs when WebSocket reports detection
   useEffect(() => {
     const handleWsAlert = (e) => {
@@ -181,8 +280,18 @@ function HumanDetection({ user }) {
         const det = e.detail
         if (det.type === 'human') {
           const detailStr = det.details.replace(/_/g, ' ').toUpperCase()
+          
+          let logText = `${detailStr} detected`
+          if (det.breach) {
+            logText = `⚠️ RESTRICTED BREACH: ${detailStr}`
+            setIsBreached(true)
+            setLastBreachTime(new Date(det.timestamp).toLocaleTimeString())
+          } else if (!det.helmet || !det.vest) {
+            logText = `🦺 PPE WARNING: ${detailStr} (Missing ${!det.helmet ? 'Helmet' : ''} ${!det.vest ? 'Vest' : ''})`
+          }
+
           setLiveLogs(prev => [
-            { text: `${detailStr} detected`, time: new Date(det.timestamp).toLocaleTimeString() },
+            { text: logText, time: new Date(det.timestamp).toLocaleTimeString() },
             ...prev
           ].slice(0, 10))
           setSessionSnapshots(prev => [det, ...prev].slice(0, 30))
@@ -205,7 +314,7 @@ function HumanDetection({ user }) {
   useEffect(() => {
     const handleRemoteDisconnect = (e) => {
       const msg = e.detail
-      if (msg && Number(msg.camera_id) === Number(selectedCam) && msg.status === 'disconnected') {
+      if (msg && Number(msg.camera_id) === Number(selectedCam) && (msg.status === 'disconnected' || msg.status === 'error')) {
         setIsStreaming(false)
         setIsDetecting(false)
         setDisconnectNotice(true)
@@ -222,8 +331,31 @@ function HumanDetection({ user }) {
       {/* Header */}
       <div>
         <h1 className="gradient-text" style={{ fontSize: '2.2rem', fontWeight: 800 }}>HUMAN DETECTION PIPELINE</h1>
-        <p style={{ color: 'var(--text-muted)' }}>Identify full-body or half-body patterns, trigger alerts, and capture snapshots.</p>
+        <p style={{ color: 'var(--text-muted)' }}>Identify full-body or half-body patterns, validate PPE safety gear compliance, draw hazard exclusion zones, and track globally.</p>
       </div>
+
+      {isBreached && (
+        <div className="glass-panel" style={{ 
+          background: 'rgba(255, 8, 68, 0.15)', 
+          border: '2px solid var(--danger)', 
+          padding: '15px 25px', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between', 
+          borderRadius: '12px', 
+          boxShadow: '0 0 20px rgba(255, 8, 68, 0.3)',
+          animation: 'pulse-red 2.0s infinite' 
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <ShieldAlert size={28} style={{ color: 'var(--danger)' }} />
+            <div>
+              <h3 style={{ color: '#fff', margin: 0, fontWeight: 700 }}>RESTRICTED ZONE BREACH DETECTED</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: 0 }}>An unauthorized operator or entity has entered a designated hazard zone. Last breach logged at {lastBreachTime}.</p>
+            </div>
+          </div>
+          <button onClick={() => setIsBreached(false)} style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255, 255, 255, 0.2)', borderRadius: '6px', color: '#fff', padding: '6px 12px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Acknowledge Alarm</button>
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '30px' }}>
         
@@ -235,7 +367,7 @@ function HumanDetection({ user }) {
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
               <select value={selectedCam} onChange={e => setSelectedCam(e.target.value)} style={{ padding: '8px' }}>
                 {cameras.map(c => {
-                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'human';
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'human';
                   const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'object' ? 'Object CV' : c.stream_owner === 'mixture' ? 'Mixture' : c.stream_owner === 'script' ? 'Custom Script' : 'Another Tab'})` : c.name;
                   return (
                     <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>
@@ -260,6 +392,69 @@ function HumanDetection({ user }) {
                 <option value="full_body">Full Body Only</option>
                 <option value="half_body">Half Body Only</option>
               </select>
+
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  onClick={() => setPpeActive(!ppeActive)}
+                  style={{
+                    background: ppeActive ? 'rgba(0, 242, 254, 0.15)' : 'rgba(255, 255, 255, 0.02)',
+                    color: ppeActive ? 'var(--primary)' : 'var(--text-muted)',
+                    border: ppeActive ? '1px solid var(--primary)' : '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                    padding: '8px 12px',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    transition: 'all 0.2s ease',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                  title="Toggle PPE Safety Gear Detection Add-on"
+                >
+                  🦺 PPE
+                </button>
+                <button
+                  onClick={() => setGeofenceActive(!geofenceActive)}
+                  style={{
+                    background: geofenceActive ? 'rgba(0, 242, 254, 0.15)' : 'rgba(255, 255, 255, 0.02)',
+                    color: geofenceActive ? 'var(--primary)' : 'var(--text-muted)',
+                    border: geofenceActive ? '1px solid var(--primary)' : '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                    padding: '8px 12px',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    transition: 'all 0.2s ease',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                  title="Toggle Geofencing Alert Add-on"
+                >
+                  🚧 Geofence
+                </button>
+                <button
+                  onClick={() => setReidActive(!reidActive)}
+                  style={{
+                    background: reidActive ? 'rgba(0, 242, 254, 0.15)' : 'rgba(255, 255, 255, 0.02)',
+                    color: reidActive ? 'var(--primary)' : 'var(--text-muted)',
+                    border: reidActive ? '1px solid var(--primary)' : '1px solid var(--border-glass)',
+                    borderRadius: '8px',
+                    padding: '8px 12px',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    transition: 'all 0.2s ease',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                  title="Toggle Global Re-ID Tracking Add-on"
+                >
+                  👥 Re-ID
+                </button>
+              </div>
               
               {isStreaming && (
                 !isDetecting ? (
@@ -274,6 +469,27 @@ function HumanDetection({ user }) {
               )}
             </div>
           </div>
+
+          {isDrawingMode && (
+            <div className="glass-panel" style={{
+              background: 'rgba(0, 242, 254, 0.05)',
+              border: '1px solid rgba(0, 242, 254, 0.2)',
+              borderRadius: '8px',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px'
+            }}>
+              <span style={{ color: '#fff', fontSize: '0.85rem' }}>
+                <strong>Exclusion Zone Creator:</strong> Click on the video screen below to draw boundary points. Need at least 3 points.
+              </span>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button onClick={handleSavePolygon} className="gradient-btn" style={{ padding: '6px 12px', fontSize: '0.8rem' }}>Save Zone</button>
+                <button onClick={() => { setIsDrawingMode(false); setCurrentPolygon([]); }} style={{ background: 'rgba(255,255,255,0.08)', color: '#fff', border: '1px solid var(--border-glass)', borderRadius: '8px', padding: '6px 12px', cursor: 'pointer', fontSize: '0.8rem' }}>Cancel</button>
+              </div>
+            </div>
+          )}
 
           {/* Screen Video Container */}
           <div style={{ 
@@ -300,6 +516,78 @@ function HumanDetection({ user }) {
                     transition: 'transform 0.3s ease'
                   }}
                 />
+
+                {/* Interactive Geofencing Canvas Layer */}
+                <canvas
+                  onClick={handleCanvasClick}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: '100%',
+                    cursor: isDrawingMode ? 'crosshair' : 'default',
+                    zIndex: 2,
+                    pointerEvents: isDrawingMode ? 'auto' : 'none'
+                  }}
+                  ref={(canvas) => {
+                    if (canvas) {
+                      const ctx = canvas.getContext('2d')
+                      const rect = canvas.getBoundingClientRect()
+                      canvas.width = rect.width
+                      canvas.height = rect.height
+                      ctx.clearRect(0, 0, canvas.width, canvas.height)
+                      
+                      // Draw Saved Polygons
+                      ctx.strokeStyle = 'rgba(255, 8, 68, 0.8)'
+                      ctx.lineWidth = 2
+                      ctx.fillStyle = 'rgba(255, 8, 68, 0.12)'
+                      savedPolygons.forEach((poly, pIdx) => {
+                        if (poly.length < 2) return
+                        ctx.beginPath()
+                        ctx.moveTo(poly[0][0] * canvas.width, poly[0][1] * canvas.height)
+                        for (let i = 1; i < poly.length; i++) {
+                          ctx.lineTo(poly[i][0] * canvas.width, poly[i][1] * canvas.height)
+                        }
+                        ctx.closePath()
+                        ctx.stroke()
+                        ctx.fill()
+                      })
+
+                      // Draw Current Polygon
+                      if (currentPolygon.length > 0) {
+                        ctx.strokeStyle = 'rgba(0, 242, 254, 0.9)'
+                        ctx.lineWidth = 2
+                        ctx.fillStyle = 'rgba(0, 242, 254, 0.2)'
+                        ctx.beginPath()
+                        ctx.moveTo(currentPolygon[0][0] * canvas.width, currentPolygon[0][1] * canvas.height)
+                        for (let i = 1; i < currentPolygon.length; i++) {
+                          ctx.lineTo(currentPolygon[i][0] * canvas.width, currentPolygon[i][1] * canvas.height)
+                        }
+                        ctx.stroke()
+                        currentPolygon.forEach(pt => {
+                          ctx.beginPath()
+                          ctx.arc(pt[0] * canvas.width, pt[1] * canvas.height, 4, 0, 2 * Math.PI)
+                          ctx.fillStyle = '#00f2fe'
+                          ctx.fill()
+                        })
+                      }
+                    }
+                  }}
+                />
+
+
+
+                {savedPolygons.length > 0 && !isDrawingMode && (
+                  <div style={{
+                    position: 'absolute',
+                    top: '15px',
+                    left: '15px',
+                    zIndex: 5
+                  }}>
+                    <button onClick={handleClearPolygons} style={{ background: 'rgba(255,8,68,0.15)', color: 'var(--danger)', border: '1px solid rgba(255,8,68,0.2)', borderRadius: '6px', padding: '4px 10px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600 }}>Clear All Hazard Zones</button>
+                  </div>
+                )}
                 
                 {/* Float Controls Toolbar */}
                 <div style={{
@@ -317,6 +605,9 @@ function HumanDetection({ user }) {
                   gap: '12px',
                   zIndex: 5
                 }}>
+                  <button onClick={() => { setIsDrawingMode(!isDrawingMode); setCurrentPolygon([]); }} title="Draw Exclusion Zone" style={{ background: 'none', border: 'none', color: isDrawingMode ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  </button>
                   <button onClick={() => setFlipH(!flipH)} title="Flip Horizontally" style={{ background: 'none', border: 'none', color: flipH ? 'var(--primary)' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>
                   </button>
@@ -331,7 +622,7 @@ function HumanDetection({ user }) {
                   </button>
                   {selectedCamObj && (selectedCamObj.source?.startsWith('http') || selectedCamObj.name?.toLowerCase().includes('mobile')) && (
                     <button onClick={handleFlipMobileCamera} title="Flip Mobile Camera" style={{ background: 'none', border: 'none', color: 'var(--success)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
-                      <Smartphone size={16} />
+                       <Smartphone size={16} />
                     </button>
                   )}
                   <button onClick={() => setIsFullscreenMode(true)} title="Open Fullscreen" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>

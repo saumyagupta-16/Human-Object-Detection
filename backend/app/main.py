@@ -8,10 +8,11 @@ from app.core.config import settings
 from app.db.database import engine, Base, SessionLocal
 from app.db.models import User, Camera, SystemTask
 from app.core.security import get_password_hash
-from app.routers import auth, cameras, analytics
+from app.routers import auth, cameras, analytics, tires
 from app.services.websocket_manager import manager
 from app.services.camera_streamer import camera_registry
 from python_detection.model_downloader import download_models
+from sqlalchemy import text
 
 app = FastAPI(title=settings.APP_NAME)
 
@@ -33,6 +34,7 @@ app.mount("/static", StaticFiles(directory="storage"), name="static")
 app.include_router(auth.router)
 app.include_router(cameras.router)
 app.include_router(analytics.router)
+app.include_router(tires.router)
 
 # Seed database and setup tables
 @app.on_event("startup")
@@ -45,6 +47,13 @@ def startup_event():
     
     db = SessionLocal()
     try:
+        # Dynamically add exclusion_zones column to cameras if not exists
+        try:
+            db.execute(text("ALTER TABLE cameras ADD COLUMN exclusion_zones TEXT"))
+            db.commit()
+        except Exception:
+            pass
+            
         # Seed predefined roles/users if empty
         roles_to_seed = [
             (settings.DEFAULT_ADMIN_EMAIL, settings.DEFAULT_ADMIN_PASSWORD, "Admin"),
@@ -83,12 +92,12 @@ def startup_event():
             
         db.commit()
 
-        # Re-register all cameras from DB into the in-memory registry
-        # This ensures camera workers are available after a server restart
         all_cameras = db.query(Camera).all()
         for cam in all_cameras:
+            cam.status = "disconnected"
             camera_registry.register_camera(cam.id, cam.name, cam.source, cam.type)
             print(f"Re-registered camera: [{cam.id}] {cam.name} (source={cam.source})")
+        db.commit()
 
     except Exception as e:
         print(f"Error seeding database: {e}")

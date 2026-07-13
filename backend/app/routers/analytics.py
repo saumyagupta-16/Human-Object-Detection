@@ -147,3 +147,9 @@ def delete_detection_logs(
         db.delete(log)
     db.commit()
     return {"message": f"Successfully deleted {len(logs)} snapshots"}
+
+from python_detection.global_tracker import global_tracker
+
+@router.get("/reid/tracks")
+def get_reid_tracks(current_user: User = Depends(get_current_user)):
+    return global_tracker.get_active_tracks()

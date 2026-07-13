@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image, Sparkles, Code } from 'lucide-react'
+import { LayoutDashboard, Video, UserCheck, Settings, LogOut, Radio, Bell, Sliders, Image, Sparkles, Code, Link2, Disc } from 'lucide-react'
 import DashboardHome from './components/DashboardHome'
 import CamerasSection from './components/CamerasSection'
 import HumanDetection from './components/HumanDetection'
@@ -9,6 +9,8 @@ import AccountSettings from './components/AccountSettings'
 import ControlTower from './components/ControlTower'
 import SavedShots from './components/SavedShots'
 import CustomScripts from './components/CustomScripts'
+import ReIDSection from './components/ReIDSection'
+import TireDetection from './components/TireDetection'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -346,6 +348,14 @@ function App() {
             <Sparkles size={20} />
             <span>Mixture Detection</span>
           </div>
+          <div className={`nav-link ${activeTab === 'tire' ? 'active' : ''}`} onClick={() => setActiveTab('tire')}>
+            <Disc size={20} />
+            <span>Tire Detection</span>
+          </div>
+          <div className={`nav-link ${activeTab === 'reid' ? 'active' : ''}`} onClick={() => setActiveTab('reid')}>
+            <Link2 size={20} />
+            <span>Multi-Camera Re-ID</span>
+          </div>
           <div className={`nav-link ${activeTab === 'custom_scripts' ? 'active' : ''}`} onClick={() => setActiveTab('custom_scripts')}>
             <Code size={20} />
             <span>Custom Scripts</span>
@@ -576,6 +586,12 @@ function App() {
         </div>
         <div style={{ display: activeTab === 'mixture' ? 'block' : 'none' }}>
           <MixtureDetection user={user} />
+        </div>
+        <div style={{ display: activeTab === 'tire' ? 'block' : 'none' }}>
+          <TireDetection user={user} />
+        </div>
+        <div style={{ display: activeTab === 'reid' ? 'block' : 'none' }}>
+          <ReIDSection user={user} />
         </div>
         <div style={{ display: activeTab === 'custom_scripts' ? 'block' : 'none' }}>
           <CustomScripts user={user} onClosed={fetchStats} />

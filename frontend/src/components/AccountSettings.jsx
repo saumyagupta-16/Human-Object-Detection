@@ -62,7 +62,7 @@ function AccountSettings({ user }) {
             <ul style={{ paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '6px', color: 'var(--text-muted)' }}>
               <li><strong>Admin:</strong> Edit Camera Registry, Delete Devices, Trigger Inferences.</li>
               <li><strong>Engineer:</strong> Edit Camera Registry, Trigger Inferences.</li>
-              <li><strong>Operator:</strong> Monitor streams, Trigger Inferences.</li>
+              <li><strong>Operator:</strong> Monitor streams, Edit Camera Registry, Trigger Inferences.</li>
             </ul>
           </div>
         </div>

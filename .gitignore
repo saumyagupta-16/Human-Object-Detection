@@ -75,3 +75,6 @@ Desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# Runtime uploads, generated previews, and processed videos
+backend/storage/

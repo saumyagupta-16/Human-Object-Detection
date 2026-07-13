@@ -20,6 +20,7 @@ class Camera(Base):
     type = Column(String, default="usb")  # usb, rtsp, custom
     source = Column(String, nullable=False)  # '0' or RTSP URL
     status = Column(String, default="disconnected")  # connected, disconnected, error
+    exclusion_zones = Column(String, nullable=True)  # JSON-encoded array of polygon coordinates
     created_at = Column(DateTime, default=datetime.now)
     
     logs = relationship("DetectionLog", back_populates="camera", cascade="all, delete-orphan")

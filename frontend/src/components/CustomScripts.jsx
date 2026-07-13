@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Play, Square, Code, Cpu, Sliders, Activity, Server, Sparkles, HelpCircle, ZoomIn, Eye, Sun, SlidersHorizontal, Camera, Maximize, Minimize, Smartphone } from 'lucide-react'
 
 function CustomScripts({ user, onClosed }) {
-  const [cameras, setCameras] = useState([])
   const [selectedCam, setSelectedCam] = useState('')
+  const [cameras, setCameras] = useState([])
   const [scripts, setScripts] = useState([])
   const [selectedScript, setSelectedScript] = useState('canny_edge')
   
@@ -160,9 +160,9 @@ function CustomScripts({ user, onClosed }) {
   useEffect(() => {
     const active = cameras.find(c => String(c.id) === String(selectedCam))
     if (active) {
-      const isOccupied = active.status === 'connected' && active.stream_owner !== 'script'
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'none' && active.stream_owner !== 'script'
       if (isOccupied) {
-        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'script'))
         if (firstUnoccupied) {
           setSelectedCam(String(firstUnoccupied.id))
         } else {
@@ -178,7 +178,7 @@ function CustomScripts({ user, onClosed }) {
         }
       }
     } else if (cameras.length > 0 && !selectedCam) {
-      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'script'))
       if (firstUnoccupied) {
         setSelectedCam(String(firstUnoccupied.id))
       } else {
@@ -224,7 +224,7 @@ function CustomScripts({ user, onClosed }) {
       const msg = e.detail
       if (msg && String(msg.camera_id) === String(selectedCam)) {
         setCameraStatus(msg.status)
-        if (msg.status === 'disconnected') {
+        if (msg.status === 'disconnected' || msg.status === 'error') {
           if (isStreamingRef.current) {
             const camObj = camerasRef.current.find(c => String(c.id) === String(selectedCam))
             const camName = camObj ? camObj.name : 'WebCam'
@@ -268,7 +268,7 @@ function CustomScripts({ user, onClosed }) {
         const data = await res.json()
         setCameras(data)
         if (data.length > 0 && !selectedCam) {
-          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'script'))
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'script'))
           if (firstUnoccupied) {
             setSelectedCam(String(firstUnoccupied.id))
           } else {
@@ -504,7 +504,7 @@ function CustomScripts({ user, onClosed }) {
                 style={{ padding: '8px' }}
               >
                 {cameras.map(c => {
-                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'script';
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'script';
                   const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'human' ? 'Human' : c.stream_owner === 'object' ? 'Object CV' : c.stream_owner === 'mixture' ? 'Mixture' : 'Another Tab'})` : c.name;
                   return (
                     <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>

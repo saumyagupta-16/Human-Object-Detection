@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Play, Square, UserCheck, ShieldAlert, Sparkles, Maximize, Image, HelpCircle, Smartphone } from 'lucide-react'
 
 function MixtureDetection({ user }) {
-  const [cameras, setCameras] = useState([])
   const [selectedCam, setSelectedCam] = useState('')
+  const [cameras, setCameras] = useState([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [isDetecting, setIsDetecting] = useState(false)
   const [historyLogs, setHistoryLogs] = useState([])
@@ -45,12 +45,16 @@ function MixtureDetection({ user }) {
   const [flipV, setFlipV] = useState(false)
   const [rotation, setRotation] = useState(0)
 
+  const [savedPolygons, setSavedPolygons] = useState([])
+  const [isBreached, setIsBreached] = useState(false)
+  const [lastBreachTime, setLastBreachTime] = useState(null)
+
   useEffect(() => {
     const active = cameras.find(c => String(c.id) === String(selectedCam))
     if (active) {
-      const isOccupied = active.status === 'connected' && active.stream_owner !== 'mixture'
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'none' && active.stream_owner !== 'mixture'
       if (isOccupied) {
-        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'mixture'))
         if (firstUnoccupied) {
           setSelectedCam(String(firstUnoccupied.id))
         } else {
@@ -75,7 +79,7 @@ function MixtureDetection({ user }) {
         }
       }
     } else if (cameras.length > 0 && !selectedCam) {
-      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'mixture'))
       if (firstUnoccupied) {
         setSelectedCam(String(firstUnoccupied.id))
       } else {
@@ -91,6 +95,30 @@ function MixtureDetection({ user }) {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${user.token}` }
       })
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    if (selectedCam) {
+      fetchGeofence()
+    }
+  }, [selectedCam])
+
+  const fetchGeofence = async () => {
+    try {
+      const res = await fetch(`/api/cameras/${selectedCam}/geofence`, {
+        headers: { 'Authorization': `Bearer ${user.token}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.exclusion_zones) {
+          setSavedPolygons(JSON.parse(data.exclusion_zones))
+        } else {
+          setSavedPolygons([])
+        }
+      }
     } catch (e) {
       console.error(e)
     }
@@ -124,7 +152,7 @@ function MixtureDetection({ user }) {
         const data = await res.json()
         setCameras(data)
         if (data.length > 0 && !selectedCam) {
-          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'mixture'))
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'mixture'))
           if (firstUnoccupied) {
             setSelectedCam(String(firstUnoccupied.id))
           } else {
@@ -217,7 +245,6 @@ function MixtureDetection({ user }) {
       fetchLogs()
       if (e && e.detail) {
         const det = e.detail
-        // Check if details matches our selected indicators
         const matchesIndicator = Object.keys(activeIndicators).some(key => {
           if (!activeIndicators[key]) return false;
           if (key === 'human' && det.type === 'human') return true;
@@ -226,8 +253,17 @@ function MixtureDetection({ user }) {
 
         if (!matchesIndicator) return
 
+        let logMsg = `${det.details.replace(/_/g, ' ').toUpperCase()} detected`
+        if (det.breach) {
+          logMsg = `⚠️ EXCLUSION BREACH: ${det.details.replace(/_/g, ' ').toUpperCase()}`
+          setIsBreached(true)
+          setLastBreachTime(new Date(det.timestamp).toLocaleTimeString())
+        } else if (det.type === 'human' && (!det.helmet || !det.vest)) {
+          logMsg = `🦺 PPE WARNING: Missing ${!det.helmet ? 'Helmet' : ''} ${!det.vest ? 'Vest' : ''}`
+        }
+
         const logItem = {
-          text: `${det.details.replace(/_/g, ' ').toUpperCase()} detected`,
+          text: logMsg,
           time: new Date(det.timestamp).toLocaleTimeString()
         }
 
@@ -256,7 +292,7 @@ function MixtureDetection({ user }) {
   useEffect(() => {
     const handleRemoteDisconnect = (e) => {
       const msg = e.detail
-      if (msg && Number(msg.camera_id) === Number(selectedCam) && msg.status === 'disconnected') {
+      if (msg && Number(msg.camera_id) === Number(selectedCam) && (msg.status === 'disconnected' || msg.status === 'error')) {
         setIsStreaming(false)
         setIsDetecting(false)
         setDisconnectNotice(true)
@@ -308,6 +344,29 @@ function MixtureDetection({ user }) {
         </div>
       </div>
 
+      {isBreached && (
+        <div className="glass-panel" style={{ 
+          background: 'rgba(255, 8, 68, 0.15)', 
+          border: '2px solid var(--danger)', 
+          padding: '15px 25px', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between', 
+          borderRadius: '12px', 
+          boxShadow: '0 0 20px rgba(255, 8, 68, 0.3)',
+          animation: 'pulse-red 2.0s infinite' 
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <ShieldAlert size={28} style={{ color: 'var(--danger)' }} />
+            <div>
+              <h3 style={{ color: '#fff', margin: 0, fontWeight: 700 }}>RESTRICTED ZONE BREACH DETECTED</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: 0 }}>An unauthorized operator or entity has entered a designated hazard zone. Last breach logged at {lastBreachTime}.</p>
+            </div>
+          </div>
+          <button onClick={() => setIsBreached(false)} style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255, 255, 255, 0.2)', borderRadius: '6px', color: '#fff', padding: '6px 12px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Acknowledge Alarm</button>
+        </div>
+      )}
+
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '25px' }}>
         {/* Stream & Live Controls Panel */}
         <div className="glass-panel" style={{ padding: '25px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -316,7 +375,7 @@ function MixtureDetection({ user }) {
               <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Active Workstation Feed</label>
               <select value={selectedCam} onChange={e => setSelectedCam(e.target.value)}>
                 {cameras.map(c => {
-                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'mixture';
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'mixture';
                   const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'human' ? 'Human' : c.stream_owner === 'object' ? 'Object CV' : c.stream_owner === 'script' ? 'Custom Script' : 'Another Tab'})` : `${c.name} (${c.type.toUpperCase()})`;
                   return (
                     <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>

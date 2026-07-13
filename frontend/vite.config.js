@@ -1,6 +1,14 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Silence Node.js util._extend deprecation warning
+process.on('warning', (warning) => {
+  if (warning.name === 'DeprecationWarning' && warning.message.includes('util._extend')) {
+    return;
+  }
+  console.warn(warning.stack || warning.message);
+});
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],

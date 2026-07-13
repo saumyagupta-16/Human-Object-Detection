@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Play, Square, HelpCircle, ShieldAlert, Sparkles, RefreshCw, Maximize, Image, Smartphone } from 'lucide-react'
 
 function ObjectDetection({ user, onClosed }) {
-  const [cameras, setCameras] = useState([])
   const [selectedCam, setSelectedCam] = useState('')
+  const [cameras, setCameras] = useState([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [targetShape, setTargetShape] = useState('all') // all, circle, square, rectangle, cube, triangle, pentagon
   const [isDetecting, setIsDetecting] = useState(false)
@@ -26,9 +26,9 @@ function ObjectDetection({ user, onClosed }) {
   useEffect(() => {
     const active = cameras.find(c => String(c.id) === String(selectedCam))
     if (active) {
-      const isOccupied = active.status === 'connected' && active.stream_owner !== 'object'
+      const isOccupied = active.status === 'connected' && active.stream_owner !== 'none' && active.stream_owner !== 'object'
       if (isOccupied) {
-        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'object'))
+        const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'object'))
         if (firstUnoccupied) {
           setSelectedCam(String(firstUnoccupied.id))
         } else {
@@ -43,7 +43,7 @@ function ObjectDetection({ user, onClosed }) {
         }
       }
     } else if (cameras.length > 0 && !selectedCam) {
-      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'object'))
+      const firstUnoccupied = cameras.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'object'))
       if (firstUnoccupied) {
         setSelectedCam(String(firstUnoccupied.id))
       } else {
@@ -100,7 +100,7 @@ function ObjectDetection({ user, onClosed }) {
         const data = await res.json()
         setCameras(data)
         if (data.length > 0 && !selectedCam) {
-          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'object'))
+          const firstUnoccupied = data.find(c => !(c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'object'))
           if (firstUnoccupied) {
             setSelectedCam(String(firstUnoccupied.id))
           } else {
@@ -219,7 +219,7 @@ function ObjectDetection({ user, onClosed }) {
   useEffect(() => {
     const handleRemoteDisconnect = (e) => {
       const msg = e.detail
-      if (msg && Number(msg.camera_id) === Number(selectedCam) && msg.status === 'disconnected') {
+      if (msg && Number(msg.camera_id) === Number(selectedCam) && (msg.status === 'disconnected' || msg.status === 'error')) {
         setIsStreaming(false)
         setIsDetecting(false)
         setDisconnectNotice(true)
@@ -249,7 +249,7 @@ function ObjectDetection({ user, onClosed }) {
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
               <select value={selectedCam} onChange={e => setSelectedCam(e.target.value)} style={{ padding: '8px' }}>
                 {cameras.map(c => {
-                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'object';
+                  const isOccupied = c.status === 'connected' && c.stream_owner !== 'none' && c.stream_owner !== 'object';
                   const label = isOccupied ? `${c.name} (In Use - ${c.stream_owner === 'human' ? 'Human' : c.stream_owner === 'mixture' ? 'Mixture' : c.stream_owner === 'script' ? 'Custom Script' : 'Another Tab'})` : c.name;
                   return (
                     <option key={c.id} value={c.id} disabled={isOccupied}>{label}</option>

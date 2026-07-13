@@ -62,13 +62,12 @@ function CamerasSection({ user, setActiveTab }) {
     const host = ipAddress || '192.168.1.50'
     const portStr = port ? `:${port}` : ''
     const pathStr = streamPath ? (streamPath.startsWith('/') ? streamPath : `/${streamPath}`) : ''
-    const authStr = (username || password) ? `${username}:${password}@` : ''
 
     switch (selectedProtocol) {
       case 'rtsp':
-        return `rtsp://${authStr}${host}${portStr}${pathStr}`
+        return `rtsp://${host}${portStr}${pathStr}`
       case 'rtmp':
-        return `rtmp://${authStr}${host}${portStr}${pathStr}`
+        return `rtmp://${host}${portStr}${pathStr}`
       case 'srt':
         return `srt://${host}${portStr}`
       case 'webrtc':
@@ -80,7 +79,7 @@ function CamerasSection({ user, setActiveTab }) {
       case 'usb3':
         return `usb3://${port || '0'}`
       case 'onvif':
-        return `onvif://${authStr}${host}${portStr}`
+        return `onvif://${host}${portStr}`
       case 'mqtt':
         return `mqtt://${host}${portStr}`
       default:
@@ -120,7 +119,7 @@ function CamerasSection({ user, setActiveTab }) {
         const data = await res.json()
         setCameras(data)
         // Auto-register built-in webcam (index 0) if no cameras exist yet
-        if (data.length === 0 && user.role !== 'Operator') {
+        if (data.length === 0) {
           await autoRegisterBuiltInWebcam()
         }
       }
@@ -202,16 +201,33 @@ function CamerasSection({ user, setActiveTab }) {
     }
   }
 
+  const cleanAndNormalizeSource = (src) => {
+    const trimmed = src.trim()
+    const match = trimmed.match(/(https?:\/\/[^\s\)]+)/)
+    if (match) {
+      let urlStr = match[1]
+      try {
+        const url = new URL(urlStr)
+        if (!url.pathname || url.pathname === '/') {
+          url.pathname = '/video'
+        }
+        return url.toString()
+      } catch (e) {
+        return urlStr
+      }
+    }
+    return trimmed
+  }
+
   const handleAddCamera = async (e) => {
     e.preventDefault()
     setErrorMsg('')
-    if (user.role === 'Operator') {
-      setErrorMsg('Forbidden: Operators cannot add cameras.')
-      return
-    }
 
     try {
-      const targetSource = getConstructedSource()
+      let targetSource = getConstructedSource()
+      if (activeTabLocal !== 'usb') {
+        targetSource = cleanAndNormalizeSource(targetSource)
+      }
       const res = await fetch('/api/cameras', {
         method: 'POST',
         headers: {
@@ -242,10 +258,6 @@ function CamerasSection({ user, setActiveTab }) {
   }
 
   const handleAddDiscovered = async (scannedCam) => {
-    if (user.role === 'Operator') {
-      setErrorMsg('Forbidden: Operators cannot add cameras.')
-      return
-    }
     
     try {
       const res = await fetch('/api/cameras', {
@@ -270,8 +282,8 @@ function CamerasSection({ user, setActiveTab }) {
   }
 
   const handleDeleteCamera = async (id) => {
-    if (user.role !== 'Admin') {
-      setErrorMsg('Forbidden: Only Administrators can delete registered devices.')
+    if (!['Admin', 'Engineer', 'Operator'].includes(user.role)) {
+      setErrorMsg('Forbidden: Only authorized roles (Admin, Engineer, Operator) can delete registered devices.')
       return
     }
 
@@ -384,7 +396,7 @@ function CamerasSection({ user, setActiveTab }) {
                     >
                       {cam.status === 'connected' ? 'Disconnect' : 'Connect'}
                     </button>
-                    {user.role === 'Admin' && (
+                    {['Admin', 'Engineer', 'Operator'].includes(user.role) && (
                       <button onClick={() => handleDeleteCamera(cam.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '5px' }}>
                         <Trash2 size={16} />
                       </button>
@@ -412,7 +424,6 @@ function CamerasSection({ user, setActiveTab }) {
                   value={name}
                   onChange={e => setName(e.target.value)}
                   required
-                  disabled={user.role === 'Operator'}
                 />
               </div>
 
@@ -464,7 +475,6 @@ function CamerasSection({ user, setActiveTab }) {
                     value={source}
                     onChange={e => setSource(e.target.value)}
                     required
-                    disabled={user.role === 'Operator'}
                   />
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Typically 0 for internal camera, or 1, 2 for external USB webcams.</span>
                 </div>
@@ -595,7 +605,6 @@ function CamerasSection({ user, setActiveTab }) {
                           value={source}
                           onChange={e => setSource(e.target.value)}
                           required
-                          disabled={user.role === 'Operator'}
                         />
                       </div>
                     ) : (
@@ -609,7 +618,6 @@ function CamerasSection({ user, setActiveTab }) {
                               value={ipAddress}
                               onChange={e => setIpAddress(e.target.value)}
                               required={useBuilder}
-                              disabled={user.role === 'Operator'}
                             />
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -619,35 +627,11 @@ function CamerasSection({ user, setActiveTab }) {
                               placeholder={protocolPortDefaults[selectedProtocol] || '554'} 
                               value={port}
                               onChange={e => setPort(e.target.value)}
-                              disabled={user.role === 'Operator'}
                             />
                           </div>
                         </div>
 
-                        {['rtsp', 'rtmp', 'onvif'].includes(selectedProtocol) && (
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                              <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Username (Optional)</label>
-                              <input 
-                                type="text" 
-                                placeholder="username" 
-                                value={username}
-                                onChange={e => setUsername(e.target.value)}
-                                disabled={user.role === 'Operator'}
-                              />
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                              <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Password (Optional)</label>
-                              <input 
-                                type="password" 
-                                placeholder="password" 
-                                value={password}
-                                onChange={e => setPassword(e.target.value)}
-                                disabled={user.role === 'Operator'}
-                              />
-                            </div>
-                          </div>
-                        )}
+
 
                         {!['srt', 'gige', 'usb3', 'mqtt'].includes(selectedProtocol) && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -657,7 +641,6 @@ function CamerasSection({ user, setActiveTab }) {
                               placeholder="e.g. live/ch0 or h264Preview_01_main" 
                               value={streamPath}
                               onChange={e => setStreamPath(e.target.value)}
-                              disabled={user.role === 'Operator'}
                             />
                           </div>
                         )}
@@ -693,7 +676,7 @@ function CamerasSection({ user, setActiveTab }) {
                 </div>
               )}
 
-              <button type="submit" className="gradient-btn" style={{ width: '100%', marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }} disabled={user.role === 'Operator'}>
+              <button type="submit" className="gradient-btn" style={{ width: '100%', marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                 <Plus size={18} />
                 <span>Establish Connection</span>
               </button>
@@ -730,7 +713,6 @@ function CamerasSection({ user, setActiveTab }) {
                     <button 
                       onClick={() => handleAddDiscovered(scanCam)}
                       style={{ background: 'var(--success)', color: '#070a13', border: 'none', borderRadius: '4px', padding: '4px 10px', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer' }}
-                      disabled={user.role === 'Operator'}
                     >
                       Add Registry
                     </button>
